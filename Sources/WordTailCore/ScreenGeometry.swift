@@ -163,6 +163,122 @@ public enum ScreenGeometry {
         return displayDescriptor(forCocoaPoint: cocoaPoint)
     }
 
+    /// Computes the top Cocoa screen Y coordinate just below the menu bar (or status button)
+    /// for anchoring the menu bar popover panel.
+    public static func menuBarPopoverAnchorTopY(
+        anchorRectInScreen: NSRect?,
+        screenFrame: NSRect,
+        screenVisibleFrame: NSRect,
+        menuBarThickness: CGFloat = 28,
+        topGap: CGFloat = 6
+    ) -> CGFloat {
+        let inferredBar = max(0, screenFrame.maxY - screenVisibleFrame.maxY)
+        let effectiveBarHeight = max(24, max(inferredBar, menuBarThickness > 0 ? menuBarThickness : 28))
+        let fallbackTopY = screenFrame.maxY - effectiveBarHeight - topGap
+
+        guard let rect = anchorRectInScreen,
+              rect.width > 0,
+              rect.height > 0,
+              screenFrame.intersects(rect) else {
+            return fallbackTopY
+        }
+
+        if rect.minY > screenFrame.maxY - 12 {
+            return min(rect.minY - topGap, screenFrame.maxY - 24 - topGap)
+        }
+        return rect.minY - topGap
+    }
+
+    /// Returns the maximum safe height for the menu bar popover on the target display,
+    /// keeping clearance below the menu bar and above the Dock / bottom edge.
+    public static func menuBarPopoverMaxHeight(
+        anchorRectInScreen: NSRect?,
+        screenFrame: NSRect,
+        screenVisibleFrame: NSRect,
+        menuBarThickness: CGFloat = 28,
+        topGap: CGFloat = 6,
+        edgeMargin: CGFloat = 8
+    ) -> CGFloat {
+        let topY = menuBarPopoverAnchorTopY(
+            anchorRectInScreen: anchorRectInScreen,
+            screenFrame: screenFrame,
+            screenVisibleFrame: screenVisibleFrame,
+            menuBarThickness: menuBarThickness,
+            topGap: topGap
+        )
+        let bottomLimit = screenVisibleFrame.minY + edgeMargin
+        let available = floor(topY - bottomLimit)
+        if available >= 380 {
+            return available
+        }
+        return max(240, available)
+    }
+
+    /// Computes the screen-clamped Cocoa frame for the menu bar popover panel.
+    public static func menuBarPopoverFrame(
+        panelSize: NSSize,
+        anchorRectInScreen: NSRect?,
+        fallbackPointerLocation: NSPoint,
+        screenFrame: NSRect,
+        screenVisibleFrame: NSRect,
+        menuBarThickness: CGFloat = 28,
+        topGap: CGFloat = 6,
+        edgeMargin: CGFloat = 8
+    ) -> NSRect {
+        let anchorX: CGFloat
+        if let rect = anchorRectInScreen,
+           rect.width > 0,
+           rect.height > 0,
+           screenFrame.intersects(rect) {
+            anchorX = rect.midX
+        } else {
+            anchorX = fallbackPointerLocation.x
+        }
+
+        let anchorTopY = menuBarPopoverAnchorTopY(
+            anchorRectInScreen: anchorRectInScreen,
+            screenFrame: screenFrame,
+            screenVisibleFrame: screenVisibleFrame,
+            menuBarThickness: menuBarThickness,
+            topGap: topGap
+        )
+
+        let width = max(1, min(ceil(panelSize.width), max(1, screenFrame.width - edgeMargin * 2)))
+        let bottomLimit = screenVisibleFrame.minY + edgeMargin
+        let maxAllowedHeight = max(1, floor(anchorTopY - bottomLimit))
+        let height = max(1, min(ceil(panelSize.height), maxAllowedHeight))
+
+        let minX = screenFrame.minX + edgeMargin
+        let maxX = max(minX, screenFrame.maxX - width - edgeMargin)
+        let originX = min(max(round(anchorX - width * 0.5), minX), maxX)
+        let originY = max(bottomLimit, round(anchorTopY - height))
+
+        return NSRect(x: originX, y: originY, width: width, height: height)
+    }
+
+    /// Computes an updated Cocoa frame when the popover's SwiftUI content height changes,
+    /// keeping the top edge pinned below the menu bar and clamping within screen bounds.
+    public static func resizedMenuBarPopoverFrame(
+        currentFrame: NSRect,
+        newSize: NSSize,
+        screenFrame: NSRect,
+        screenVisibleFrame: NSRect,
+        edgeMargin: CGFloat = 8
+    ) -> NSRect {
+        let width = max(1, min(ceil(newSize.width), max(1, screenFrame.width - edgeMargin * 2)))
+        let bottomLimit = screenVisibleFrame.minY + edgeMargin
+        let pinnedTopY = min(currentFrame.maxY, screenFrame.maxY - edgeMargin)
+        let maxAllowedHeight = max(1, floor(pinnedTopY - bottomLimit))
+        let height = max(1, min(ceil(newSize.height), maxAllowedHeight))
+
+        let minX = screenFrame.minX + edgeMargin
+        let maxX = max(minX, screenFrame.maxX - width - edgeMargin)
+        let originX = min(max(round(currentFrame.midX - width * 0.5), minX), maxX)
+        let originY = max(bottomLimit, round(pinnedTopY - height))
+
+        return NSRect(x: originX, y: originY, width: width, height: height)
+    }
+
     private static func squaredDistance(from point: NSPoint, to rect: NSRect) -> CGFloat {
         let dx: CGFloat
         if point.x < rect.minX {
