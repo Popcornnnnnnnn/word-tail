@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import WordTailCore
 
@@ -40,6 +41,7 @@ final class MenuBarPopoverViewModel: ObservableObject {
 
     @Published var availableRelease: AvailableRelease? = nil
     @Published var isInstallingUpdate: Bool = false
+    @Published var maxPopoverHeight: CGFloat? = nil
 
     @Published var historyRange: StatsTimeRange = .days7 {
         didSet {
@@ -156,15 +158,89 @@ final class MenuBarPopoverViewModel: ObservableObject {
     }
 }
 
+private final class CloseActionBox {
+    var perform: () -> Void = {}
+}
+
+private final class MenuBarPopoverPanel: NSPanel {
+    var onCancel: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
+}
+
+private final class PopoverHostingView<Content: View>: NSHostingView<Content> {
+    var onIntrinsicSizeChange: ((NSSize) -> Void)?
+    private var lastReportedSize: NSSize = .zero
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func layout() {
+        super.layout()
+        let size = fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        if abs(size.width - lastReportedSize.width) > 0.5 || abs(size.height - lastReportedSize.height) > 0.5 {
+            lastReportedSize = size
+            onIntrinsicSizeChange?(size)
+        }
+    }
+}
+
+private final class PopoverBackdropView: NSVisualEffectView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .popover
+        blendingMode = .behindWindow
+        state = .active
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        updateBorderColor()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBorderColor()
+    }
+
+    private func updateBorderColor() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.borderColor = (isDark
+            ? NSColor.white.withAlphaComponent(0.14)
+            : NSColor.black.withAlphaComponent(0.10)).cgColor
+    }
+}
+
 @MainActor
-final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
-    private let popover: NSPopover
-    private let hostingController: NSHostingController<MenuBarPopoverView>
+final class MenuBarPopoverController: NSObject {
+    private let panel: MenuBarPopoverPanel
+    private let hostingView: PopoverHostingView<MenuBarPopoverView>
     private let viewModel: MenuBarPopoverViewModel
     private let activeAppProvider: () -> CalibrationAppInfo?
+    private weak var anchorButton: NSStatusBarButton?
+    private var activeScreenFrame: NSRect?
+    private var activeScreenVisibleFrame: NSRect?
     private var pinnedActiveApp: CalibrationAppInfo?
     private var liveRefreshTimer: Timer?
+    private var globalClickMonitor: Any?
+    private var localEventMonitor: Any?
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var lastClosedUptime: TimeInterval = 0
+    private var isUpdatingFrame: Bool = false
 
     init(
         engine: TypingEngine,
@@ -183,21 +259,49 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
         let vm = MenuBarPopoverViewModel(engine: engine, inputGuard: inputGuard, autoUpdater: autoUpdater)
         self.viewModel = vm
 
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        self.popover = popover
+        let panel = MenuBarPopoverPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 356, height: 500),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovable = false
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .utilityWindow
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .transient, .ignoresCycle]
+        self.panel = panel
 
-        let rootView = MenuBarPopoverView(vm: vm) { [weak popover] in
-            popover?.performClose(nil)
+        let closeBox = CloseActionBox()
+        let rootView = MenuBarPopoverView(vm: vm) {
+            closeBox.perform()
         }
-        let hosting = NSHostingController(rootView: rootView)
-        hosting.sizingOptions = .preferredContentSize
-        self.hostingController = hosting
-        popover.contentViewController = hosting
+        let hostingView = PopoverHostingView(rootView: rootView)
+        self.hostingView = hostingView
 
         super.init()
-        popover.delegate = self
+
+        Self.installContainer(hostingView: hostingView, on: panel)
+
+        closeBox.perform = { [weak self] in
+            self?.close()
+        }
+        panel.onCancel = { [weak self] in
+            self?.close()
+        }
+        hostingView.onIntrinsicSizeChange = { [weak self] newSize in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleContentSizeChange(newSize)
+                }
+            }
+        }
 
         vm.onToggleEnabled = onToggleEnabled
         vm.onGrantAccessibility = onGrantAccessibility
@@ -208,50 +312,295 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
         vm.onQuit = onQuit
     }
 
+    private static func installContainer(hostingView: NSView, on panel: NSPanel) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: NSRect(x: 0, y: 0, width: 356, height: 500))
+            glass.style = .regular
+            glass.cornerRadius = 16
+            glass.autoresizingMask = [.width, .height]
+            glass.contentView = hostingView
+            panel.contentView = glass
+            return
+        }
+        #endif
+        installFallbackBackdrop(hostingView: hostingView, on: panel)
+    }
+
+    private static func installFallbackBackdrop(hostingView: NSView, on panel: NSPanel) {
+        let backdrop = PopoverBackdropView(frame: NSRect(x: 0, y: 0, width: 356, height: 500))
+        backdrop.autoresizingMask = [.width, .height]
+        hostingView.frame = backdrop.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        backdrop.addSubview(hostingView)
+        panel.contentView = backdrop
+    }
+
     var isShown: Bool {
-        popover.isShown
+        panel.isVisible
     }
 
     func toggle(relativeTo button: NSStatusBarButton) {
-        if popover.isShown {
-            popover.performClose(nil)
+        if isShown {
+            close()
             return
         }
-        // AppKit's transient monitor dismisses an open popover right before statusItem.button's
-        // action fires on the same click; skip immediate reopen within 80ms of closing.
+        // Guard against immediate reopen within 80ms when a transient dismissal
+        // races with statusItem.button's click action on the same mouse event.
         if ProcessInfo.processInfo.systemUptime - lastClosedUptime < 0.08 {
             return
         }
+        show(relativeTo: button)
+    }
+
+    private func show(relativeTo button: NSStatusBarButton) {
+        let anchorRectInScreen: NSRect? = button.window.map {
+            $0.convertToScreen(button.convert(button.bounds, to: nil))
+        }
+        let pointer = NSEvent.mouseLocation
+        let resolvedScreen: NSScreen? = {
+            if let anchorRectInScreen,
+               anchorRectInScreen.width > 0,
+               anchorRectInScreen.height > 0 {
+                let matchingScreens = NSScreen.screens.filter { $0.frame.intersects(anchorRectInScreen) }
+                if let pointerMatch = matchingScreens.first(where: { $0.frame.contains(pointer) }) {
+                    return pointerMatch
+                }
+                if let firstMatch = matchingScreens.first {
+                    return firstMatch
+                }
+            }
+            return NSScreen.screens.first(where: { $0.frame.contains(pointer) })
+                ?? button.window?.screen
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+        }()
+
+        let screenFrame = resolvedScreen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenVisibleFrame = resolvedScreen?.visibleFrame ?? screenFrame
+
+        anchorButton = button
+        activeScreenFrame = screenFrame
+        activeScreenVisibleFrame = screenVisibleFrame
+
         let initialApp = activeAppProvider()
         pinnedActiveApp = initialApp
+
+        let rawThickness = NSStatusBar.system.thickness
+        let barThickness: CGFloat = rawThickness > 0 ? rawThickness : 28
+        let maxHeight = ScreenGeometry.menuBarPopoverMaxHeight(
+            anchorRectInScreen: anchorRectInScreen,
+            screenFrame: screenFrame,
+            screenVisibleFrame: screenVisibleFrame,
+            menuBarThickness: barThickness
+        )
+
+        viewModel.maxPopoverHeight = maxHeight
         viewModel.refresh(activeApp: initialApp)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+
+        hostingView.layoutSubtreeIfNeeded()
+        let fitted = hostingView.fittingSize
+        let targetSize = NSSize(
+            width: max(356, ceil(fitted.width)),
+            height: min(maxHeight, max(120, ceil(fitted.height)))
+        )
+
+        let frame = ScreenGeometry.menuBarPopoverFrame(
+            panelSize: targetSize,
+            anchorRectInScreen: anchorRectInScreen,
+            fallbackPointerLocation: pointer,
+            screenFrame: screenFrame,
+            screenVisibleFrame: screenVisibleFrame,
+            menuBarThickness: barThickness
+        )
+
+        isUpdatingFrame = true
+        panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
+        isUpdatingFrame = false
+
+        // Reassert full-screen overlay placement so the panel renders over foreign Full-Screen
+        // Spaces without activating WordTail or pulling the user back to a Desktop Space.
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .transient, .ignoresCycle]
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+            panel.makeKey()
+        } else {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            panel.makeKey()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.12
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                self.panel.animator().alphaValue = 1
+            }
+        }
+
+        installDismissalMonitors()
+        startLiveRefreshTimer()
+    }
+
+    private func handleContentSizeChange(_ newSize: NSSize) {
+        guard isShown,
+              !isUpdatingFrame,
+              let screenFrame = activeScreenFrame,
+              let visibleFrame = activeScreenVisibleFrame else {
+            return
+        }
+
+        let nextFrame = ScreenGeometry.resizedMenuBarPopoverFrame(
+            currentFrame: panel.frame,
+            newSize: NSSize(width: max(356, newSize.width), height: newSize.height),
+            screenFrame: screenFrame,
+            screenVisibleFrame: visibleFrame
+        )
+
+        if abs(nextFrame.width - panel.frame.width) > 0.5 || abs(nextFrame.height - panel.frame.height) > 0.5 {
+            isUpdatingFrame = true
+            panel.setFrame(nextFrame, display: true, animate: false)
+            panel.invalidateShadow()
+            isUpdatingFrame = false
+        }
+    }
+
+    private func installDismissalMonitors() {
+        removeDismissalMonitors()
+
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isShown else { return }
+                let loc = NSEvent.mouseLocation
+                if self.panel.frame.contains(loc) {
+                    return
+                }
+                if let btn = self.anchorButton,
+                   let bw = btn.window,
+                   bw.convertToScreen(btn.convert(btn.bounds, to: nil)).contains(loc) {
+                    return
+                }
+                self.close()
+            }
+        }
+
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            let eventWindowNumber = event.windowNumber
+            MainActor.assumeIsolated {
+                guard let self, self.isShown else { return }
+                if eventWindowNumber == self.panel.windowNumber {
+                    return
+                }
+                if let anchorWindowNumber = self.anchorButton?.window?.windowNumber,
+                   eventWindowNumber == anchorWindowNumber {
+                    return
+                }
+                self.close()
+            }
+            return event
+        }
+
+        let nc = NotificationCenter.default
+        notificationObservers.append(
+            nc.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: panel,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isShown else { return }
+                    self.close()
+                }
+            }
+        )
+        notificationObservers.append(
+            nc.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isShown else { return }
+                    self.close()
+                }
+            }
+        )
+
+        let ws = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(
+            ws.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isShown else { return }
+                    self.close()
+                }
+            }
+        )
+        workspaceObservers.append(
+            ws.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isShown else { return }
+                    self.close()
+                }
+            }
+        )
+    }
+
+    private func removeDismissalMonitors() {
+        if let globalClickMonitor {
+            NSEvent.removeMonitor(globalClickMonitor)
+            self.globalClickMonitor = nil
+        }
+        if let localEventMonitor {
+            NSEvent.removeMonitor(localEventMonitor)
+            self.localEventMonitor = nil
+        }
+        let nc = NotificationCenter.default
+        for observer in notificationObservers {
+            nc.removeObserver(observer)
+        }
+        notificationObservers.removeAll()
+
+        let ws = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            ws.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
     }
 
     func close() {
-        if popover.isShown {
-            popover.performClose(nil)
+        guard panel.isVisible || globalClickMonitor != nil || localEventMonitor != nil || liveRefreshTimer != nil else {
+            return
+        }
+        let wasVisible = panel.isVisible
+        removeDismissalMonitors()
+        stopLiveRefreshTimer()
+        panel.orderOut(nil)
+        panel.alphaValue = 1
+        pinnedActiveApp = nil
+        anchorButton = nil
+        activeScreenFrame = nil
+        activeScreenVisibleFrame = nil
+        if wasVisible {
+            lastClosedUptime = ProcessInfo.processInfo.systemUptime
         }
     }
 
     func refreshIfShown() {
-        guard popover.isShown else { return }
+        guard isShown else { return }
         viewModel.refresh(activeApp: pinnedActiveApp ?? activeAppProvider())
-    }
-
-    func popoverWillShow(_ notification: Notification) {
-        if pinnedActiveApp == nil {
-            pinnedActiveApp = activeAppProvider()
-        }
-        viewModel.refresh(activeApp: pinnedActiveApp)
-        startLiveRefreshTimer()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        lastClosedUptime = ProcessInfo.processInfo.systemUptime
-        pinnedActiveApp = nil
-        stopLiveRefreshTimer()
     }
 
     private func startLiveRefreshTimer() {
@@ -291,20 +640,36 @@ struct MenuBarPopoverView: View {
     }
 
     var body: some View {
+        let scrollableStats = VStack(alignment: .leading, spacing: 11) {
+            todayStatsSection
+            keyBreakdownSection
+            historySection
+        }
+
         VStack(alignment: .leading, spacing: 11) {
             headerSection
             if showRateDetail {
                 liveRateDetailStrip
             }
             activeAppBar
-            todayStatsSection
-            keyBreakdownSection
-            historySection
+
+            if vm.maxPopoverHeight != nil {
+                ViewThatFits(in: .vertical) {
+                    scrollableStats
+                    ScrollView(.vertical, showsIndicators: false) {
+                        scrollableStats
+                    }
+                }
+            } else {
+                scrollableStats
+            }
+
             footerSection
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .frame(width: 356)
+        .frame(maxHeight: vm.maxPopoverHeight)
     }
 
     // MARK: - Header
