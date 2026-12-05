@@ -135,6 +135,54 @@ final class OverlayDriftGuardTests: XCTestCase {
         XCTAssertFalse(OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: transientAXMiss))
     }
 
+    func testLongUnchangedLinesAcrossAllLengthsNeverFalseDismiss() {
+        // Regression for matched 120-char rendered/probed windows across native Path 1 and Chromium Path 2,
+        // including soft-wrapped paragraphs exceeding 80 and 120 characters.
+        let baseWords = "the quick brown fox jumps over the lazy dog while typing a very long paragraph inside a rich composer editor window with soft wrapping enabled "
+        for len in 1...160 {
+            let full = String(baseWords.prefix(len))
+            let renderedText = String(full.suffix(OverlayDriftGuard.maxProbeWindowChars))
+            let observedText = String(full.suffix(OverlayDriftGuard.maxProbeWindowChars))
+            let rendered = RenderedOverlayAnchor(
+                textBeforeCursor: renderedText,
+                isFallbackText: false,
+                caretLocation: nil,
+                rawAXRect: CGRect(x: 646, y: 540, width: 8, height: 16)
+            )
+            let observed = ObservedOverlayAXState(
+                focusLost: false,
+                textBeforeCursor: observedText,
+                caretLocation: nil,
+                selectionLength: 0,
+                axRect: CGRect(x: 646, y: 540, width: 8, height: 16)
+            )
+            XCTAssertFalse(
+                OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: observed),
+                "Unexpected false dismiss for unchanged line of length \(len)"
+            )
+        }
+
+        // Long soft-wrapped paragraph (> 120 chars) where Path 2 probes only the current visual line.
+        let longParagraph = baseWords
+        let visualLine = "editor window with soft wrapping enabled "
+        XCTAssertGreaterThan(longParagraph.count, OverlayDriftGuard.maxProbeWindowChars)
+        XCTAssertTrue(longParagraph.hasSuffix(visualLine))
+        let renderedLong = RenderedOverlayAnchor(
+            textBeforeCursor: String(longParagraph.suffix(OverlayDriftGuard.maxProbeWindowChars)),
+            isFallbackText: false,
+            caretLocation: nil,
+            rawAXRect: CGRect(x: 820, y: 563, width: 4, height: 16)
+        )
+        let observedVisualLine = ObservedOverlayAXState(
+            focusLost: false,
+            textBeforeCursor: visualLine,
+            caretLocation: nil,
+            selectionLength: 0,
+            axRect: CGRect(x: 820, y: 563, width: 4, height: 16)
+        )
+        XCTAssertFalse(OverlayDriftGuard.shouldDismiss(rendered: renderedLong, observed: observedVisualLine))
+    }
+
     func testDismissesOnFocusLossNonEmptySelectionCaretIndexOrRectDrift() {
         let rendered = RenderedOverlayAnchor(
             textBeforeCursor: "config",

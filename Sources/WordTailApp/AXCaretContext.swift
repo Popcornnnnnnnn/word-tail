@@ -564,7 +564,7 @@ final class AXCaretContext {
             let prevCandidate = selectedRange.location > 0 ? boundsForRange(element, location: selectedRange.location - 1, length: 1) : nil
             let caretCandidate = boundsForRange(element, location: selectedRange.location, length: 0)
             if let (rect, _) = Self.resolveCaretRect(prevCharRect: prevCandidate, caretRect: caretCandidate) {
-                let windowStart = max(0, selectedRange.location - 64)
+                let windowStart = max(0, selectedRange.location - OverlayDriftGuard.maxProbeWindowChars)
                 let beforeLen = selectedRange.location - windowStart
                 var textBefore: String?
                 if beforeLen == 0 {
@@ -634,13 +634,13 @@ final class AXCaretContext {
                     // Caret may sit at the start of a soft-wrapped visual line after a trailing space;
                     // consult the logical paragraph prefix so soft-wraps are not mistaken for an empty line.
                     if let paraPrefix = currentParagraphPrefix(element: element, endMarker: endMarker) {
-                        textBefore = String(paraPrefix.suffix(80))
+                        textBefore = String(paraPrefix.suffix(OverlayDriftGuard.maxProbeWindowChars))
                     } else {
                         textBefore = nil
                     }
                 } else if let beforeRangeRef = makeMarkerRange(element: element, start: lineStart, end: endMarker),
                           let raw = stringForTextMarkerRange(element: element, markerRange: beforeRangeRef) {
-                    textBefore = String(raw.suffix(80))
+                    textBefore = String(raw.suffix(OverlayDriftGuard.maxProbeWindowChars))
                 }
             }
 

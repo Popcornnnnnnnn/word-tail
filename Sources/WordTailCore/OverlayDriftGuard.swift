@@ -51,6 +51,7 @@ public struct ObservedOverlayAXState: Equatable, Sendable {
 public enum OverlayDriftGuard {
     public static let maxAllowedCaretDriftXPt: CGFloat = 2.5
     public static let maxAllowedCaretDriftYPt: CGFloat = 3.0
+    public static let maxProbeWindowChars: Int = 120
 
     public static func shouldDismiss(
         rendered: RenderedOverlayAnchor,
@@ -69,48 +70,37 @@ public enum OverlayDriftGuard {
         }
         if !rendered.isFallbackText,
            let rawObservedText = observed.textBeforeCursor {
-            let renderedLine = lastNormalizedLine(from: rendered.textBeforeCursor)
-            let observedLine = lastNormalizedLine(from: rawObservedText)
+            let renderedLine = String(lastNormalizedLine(from: rendered.textBeforeCursor).suffix(maxProbeWindowChars))
+            let observedLine = String(lastNormalizedLine(from: rawObservedText).suffix(maxProbeWindowChars))
             if observedLine.isEmpty {
                 if !renderedLine.isEmpty {
                     return true
                 }
             } else if renderedLine.isEmpty {
                 return true
+            } else if observedLine.count == renderedLine.count {
+                if renderedLine != observedLine {
+                    return true
+                }
+            } else if observedLine.count < renderedLine.count {
+                // Both sides share the same 120-char cap, so `observedLine` is strictly shorter than
+                // `renderedLine` only when either (a) Path 2 read a single soft-wrapped visual line
+                // starting after a wrap boundary, or (b) text was deleted/mutated.
+                if !renderedLine.hasSuffix(observedLine) {
+                    return true
+                }
+                if let boundaryIdx = renderedLine.index(renderedLine.endIndex, offsetBy: -observedLine.count, limitedBy: renderedLine.startIndex),
+                   boundaryIdx > renderedLine.startIndex {
+                    let charBeforeSlice = renderedLine[renderedLine.index(before: boundaryIdx)]
+                    if charBeforeSlice.isLetter || charBeforeSlice.isNumber {
+                        return true
+                    }
+                }
             } else {
-                // `observedLine` may come from a single visual line (`AXLineTextMarkerRangeForTextMarker`)
-                // while `renderedLine` came from a multi-line soft-wrapped paragraph: allow a strict suffix
-                // match only at a plausible soft-wrap boundary (whitespace/punctuation), while catching
-                // appended, deleted (including repeated trailing chars like "aaaa" -> "aaa"), or replaced text.
-                let compareWindow = min(32, min(renderedLine.count, observedLine.count))
-                if observedLine.count == renderedLine.count {
-                    if String(renderedLine.suffix(compareWindow)) != String(observedLine.suffix(compareWindow)) {
-                        return true
-                    }
-                } else if observedLine.count < renderedLine.count {
-                    let obsTail = String(observedLine.suffix(compareWindow))
-                    if !renderedLine.hasSuffix(obsTail) {
-                        return true
-                    }
-                    // Guard against trailing deletion on repeated characters (e.g. "aaaa" -> "aaa"):
-                    // a shorter visual-line slice from a soft wrap must sit after a non-alphanumeric boundary.
-                    if observedLine.count < renderedLine.count,
-                       let boundaryIdx = renderedLine.index(renderedLine.endIndex, offsetBy: -observedLine.count, limitedBy: renderedLine.startIndex),
-                       boundaryIdx > renderedLine.startIndex {
-                        let charBeforeSlice = renderedLine[renderedLine.index(before: boundaryIdx)]
-                        if charBeforeSlice.isLetter || charBeforeSlice.isNumber {
-                            return true
-                        }
-                    }
-                } else {
-                    if !observedLine.hasSuffix(String(renderedLine.suffix(compareWindow))) {
-                        return true
-                    }
-                    // If `renderedLine` was not truncated at the 80–120 char window, a longer observed
-                    // line means characters were inserted earlier on the same line.
-                    if renderedLine.count < 80 {
-                        return true
-                    }
+                // `observedLine` is longer than `renderedLine`: only non-drifting if `renderedLine`
+                // came from an 80-char fallback window and matches the exact trailing suffix.
+                if !observedLine.hasSuffix(renderedLine) || renderedLine.count < 80 {
+                    return true
                 }
             }
         }
