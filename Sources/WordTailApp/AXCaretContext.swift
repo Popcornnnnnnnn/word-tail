@@ -513,9 +513,13 @@ final class AXCaretContext {
         return true
     }
 
-    /// Lightweight O(1) live probe used while a ghost overlay is visible to detect external text or caret
+    /// Bounded-IPC live probe used while a ghost overlay is visible to detect external text or caret
     /// mutations (e.g. remote-desktop synthetic injection, IME commits, voice dictation, or tap timeout gaps)
     /// that did not pass through `TypingEngine.handleCGEvent`.
+    ///
+    /// Distinguishes confirmed focus/element/IME loss (`focusLost: true`) from transient AX resolution
+    /// misses (`focusLost: false` with nil fields) so a single Electron/Chromium IPC hiccup never flickers
+    /// away a valid overlay.
     func probeLiveOverlayState(
         expectedBundleID: String?,
         expectedElement: AXUIElement,
@@ -524,15 +528,21 @@ final class AXCaretContext {
         guard AXIsProcessTrusted() else {
             return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
         }
-        guard let app = effectiveFocusedApplication(),
-              app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+        guard let app = effectiveFocusedApplication() else {
+            // Transient AX/workspace resolution failure — do not treat as confirmed focus loss.
+            return ObservedOverlayAXState(focusLost: false, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+        if app.bundleIdentifier == Bundle.main.bundleIdentifier {
             return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
         }
         if let expectedBundleID, app.bundleIdentifier != expectedBundleID {
             return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
         }
-        guard let element = resolveFocusedTextElement(app: app, enableChromiumBridge: enableChromiumBridge),
-              CFEqual(element, expectedElement) else {
+        guard let element = resolveFocusedTextElement(app: app, enableChromiumBridge: enableChromiumBridge) else {
+            // Transient AX IPC timeout during Chromium/Electron frame commit — avoid false flicker.
+            return ObservedOverlayAXState(focusLost: false, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+        if !CFEqual(element, expectedElement) {
             return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
         }
         if hasActiveMarkedText(element) {
@@ -617,10 +627,17 @@ final class AXCaretContext {
                 "AXLineTextMarkerRangeForTextMarker" as CFString,
                 endMarker,
                 &lineRangeRef
-            ) == .success, let lineRangeRef {
+            ) == .success, let lineRangeRef,
+               CFGetTypeID(lineRangeRef) == AXTextMarkerRangeGetTypeID() {
                 let lineStart = AXTextMarkerRangeCopyStartMarker(lineRangeRef as! AXTextMarkerRange)
                 if CFEqual(lineStart, endMarker) {
-                    textBefore = ""
+                    // Caret may sit at the start of a soft-wrapped visual line after a trailing space;
+                    // consult the logical paragraph prefix so soft-wraps are not mistaken for an empty line.
+                    if let paraPrefix = currentParagraphPrefix(element: element, endMarker: endMarker) {
+                        textBefore = String(paraPrefix.suffix(80))
+                    } else {
+                        textBefore = nil
+                    }
                 } else if let beforeRangeRef = makeMarkerRange(element: element, start: lineStart, end: endMarker),
                           let raw = stringForTextMarkerRange(element: element, markerRange: beforeRangeRef) {
                     textBefore = String(raw.suffix(80))
@@ -1518,7 +1535,8 @@ final class AXCaretContext {
             "AXParagraphTextMarkerRangeForTextMarker" as CFString,
             endMarker,
             &paraRangeRef
-        ) == .success, let paraRangeRef else {
+        ) == .success, let paraRangeRef,
+              CFGetTypeID(paraRangeRef) == AXTextMarkerRangeGetTypeID() else {
             return nil
         }
         let paraStart = AXTextMarkerRangeCopyStartMarker(paraRangeRef as! AXTextMarkerRange)

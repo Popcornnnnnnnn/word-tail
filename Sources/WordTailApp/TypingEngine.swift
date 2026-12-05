@@ -22,6 +22,8 @@ final class TypingEngine {
     private let axContext = AXCaretContext()
     private let overlay = GhostOverlayWindow()
     private let overlayDriftMonitor = OverlayAXDriftMonitor()
+    private let driftProbeQueue = DispatchQueue(label: "app.wordtail.macos.overlay-drift-probe", qos: .userInitiated)
+    private var isDriftProbeInFlight = false
     private let stateLock = NSRecursiveLock()
 
     private var tapThread: Thread?
@@ -699,6 +701,7 @@ final class TypingEngine {
 
     func stop() {
         dismissOverlay(clearBuffer: true)
+        teardownOverlayDriftMonitor()
         keyStatsStore.flushNow()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -852,6 +855,7 @@ final class TypingEngine {
             self.phrasePredictor.resetSentenceWindow()
             self.visualCalibrator.invalidateInFlightCaptures()
             self.dismissOverlay(clearBuffer: true)
+            self.teardownOverlayDriftMonitor()
             if let app {
                 let bridge = self.enableChromiumBridge
                 DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -2091,11 +2095,21 @@ final class TypingEngine {
 
     private func stopOverlayDriftMonitor() {
         if Thread.isMainThread {
-            overlayDriftMonitor.stop()
+            overlayDriftMonitor.pause()
         } else {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.overlay.isVisible else { return }
-                self.overlayDriftMonitor.stop()
+                self.overlayDriftMonitor.pause()
+            }
+        }
+    }
+
+    private func teardownOverlayDriftMonitor() {
+        if Thread.isMainThread {
+            overlayDriftMonitor.teardown()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.overlayDriftMonitor.teardown()
             }
         }
     }
@@ -2108,35 +2122,47 @@ final class TypingEngine {
               let snap = activeSnapshot,
               let expectedElement = snap.focusedElement else {
             stateLock.unlock()
-            overlayDriftMonitor.stop()
+            stopOverlayDriftMonitor()
             return
         }
+        if isDriftProbeInFlight {
+            stateLock.unlock()
+            return
+        }
+        isDriftProbeInFlight = true
         let expectedBundle = activeBundleID
         let bridge = enableChromiumBridge
-        stateLock.unlock()
-
-        let observed = axContext.probeLiveOverlayState(
-            expectedBundleID: expectedBundle,
-            expectedElement: expectedElement,
-            enableChromiumBridge: bridge
-        )
         let rendered = RenderedOverlayAnchor(
             textBeforeCursor: snap.textBeforeCursor,
             isFallbackText: snap.isFallbackText,
             caretLocation: snap.caretLocation,
             rawAXRect: snap.rawAXRect
         )
-        if OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: observed) {
-            stateLock.lock()
-            let stillSameGen = (overlayRenderGeneration == generation && overlay.isVisible)
-            if stillSameGen {
-                visualScrollGeneration &+= 1
-            }
-            stateLock.unlock()
-            if stillSameGen {
-                axContext.recordOverlayOutcome("axDriftDismiss")
-                visualCalibrator.invalidateInFlightCaptures()
-                dismissOverlay(clearBuffer: true)
+        stateLock.unlock()
+
+        // Run AX IPC off the main thread so a stalled target app can never block keystroke delivery.
+        driftProbeQueue.async { [weak self] in
+            guard let self else { return }
+            let observed = self.axContext.probeLiveOverlayState(
+                expectedBundleID: expectedBundle,
+                expectedElement: expectedElement,
+                enableChromiumBridge: bridge
+            )
+            let shouldDismiss = OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: observed)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.stateLock.lock()
+                self.isDriftProbeInFlight = false
+                let stillSameGen = (self.overlayRenderGeneration == generation && self.overlay.isVisible)
+                if shouldDismiss && stillSameGen {
+                    self.visualScrollGeneration &+= 1
+                }
+                self.stateLock.unlock()
+                if shouldDismiss && stillSameGen {
+                    self.axContext.recordOverlayOutcome("axDriftDismiss")
+                    self.visualCalibrator.invalidateInFlightCaptures()
+                    self.dismissOverlay(clearBuffer: true)
+                }
             }
         }
     }
@@ -2302,71 +2328,111 @@ final class TypingEngine {
     ]
 }
 
-/// Watches the focused target application while a ghost overlay is visible using an `AXObserver`
-/// (`AXValueChanged`, `AXSelectedTextChanged`, `AXFocusedUIElementChanged`) plus a lightweight
-/// 120 ms fallback timer, and tears everything down the moment the overlay hides.
+/// Watches the focused target application while a ghost overlay is visible using a reused `AXObserver`
+/// (`AXValueChanged`, `AXSelectedTextChanged`, `AXFocusedUIElementChanged`) plus an idle-gated 200 ms
+/// fallback timer, pausing immediately once the overlay hides and tearing down on app switch or shutdown.
 private final class OverlayAXDriftMonitor {
     private var observer: AXObserver?
+    private var observedPID: pid_t = 0
     private var observedAppElement: AXUIElement?
     private var observedFocusedElement: AXUIElement?
     private var fallbackTimer: DispatchSourceTimer?
+    private var isActive = false
     private var pendingCallback = false
+    private var lastObserverSignalAt: CFAbsoluteTime = 0
     private var onDriftSignal: (() -> Void)?
 
     deinit {
-        stop()
+        teardown()
     }
 
     func start(pid: pid_t, element: AXUIElement?, onDriftSignal: @escaping () -> Void) {
-        assert(Thread.isMainThread)
-        stop()
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.start(pid: pid, element: element, onDriftSignal: onDriftSignal)
+            }
+            return
+        }
         self.onDriftSignal = onDriftSignal
+        self.isActive = true
+        self.pendingCallback = false
+        self.lastObserverSignalAt = 0
 
-        if AXIsProcessTrusted(), pid > 0 {
-            var created: AXObserver?
-            let err = AXObserverCreate(pid, { _, _, _, refcon in
-                guard let refcon else { return }
-                let monitor = Unmanaged<OverlayAXDriftMonitor>.fromOpaque(refcon).takeUnretainedValue()
-                monitor.scheduleSignal()
-            }, &created)
-            if err == .success, let obs = created {
-                let refcon = Unmanaged.passUnretained(self).toOpaque()
-                let axApp = AXUIElementCreateApplication(pid)
-                AXUIElementSetMessagingTimeout(axApp, 0.05)
-                let appNotes: [CFString] = [
-                    kAXValueChangedNotification as CFString,
-                    kAXSelectedTextChangedNotification as CFString,
-                    kAXFocusedUIElementChangedNotification as CFString
-                ]
-                for note in appNotes {
-                    _ = AXObserverAddNotification(obs, axApp, note, refcon)
+        let sameObserverTarget: Bool = {
+            guard observer != nil, observedPID == pid else { return false }
+            switch (observedFocusedElement, element) {
+            case (nil, nil): return true
+            case let (a?, b?): return CFEqual(a, b)
+            default: return false
+            }
+        }()
+
+        if !sameObserverTarget {
+            teardownObserverOnly()
+            if AXIsProcessTrusted(), pid > 0 {
+                var created: AXObserver?
+                let err = AXObserverCreate(pid, { _, _, _, refcon in
+                    guard let refcon else { return }
+                    let monitor = Unmanaged<OverlayAXDriftMonitor>.fromOpaque(refcon).takeUnretainedValue()
+                    monitor.scheduleSignal()
+                }, &created)
+                if err == .success, let obs = created {
+                    let refcon = Unmanaged.passUnretained(self).toOpaque()
+                    let axApp = AXUIElementCreateApplication(pid)
+                    AXUIElementSetMessagingTimeout(axApp, 0.05)
+                    let appNotes: [CFString] = [
+                        kAXValueChangedNotification as CFString,
+                        kAXSelectedTextChangedNotification as CFString,
+                        kAXFocusedUIElementChangedNotification as CFString
+                    ]
+                    for note in appNotes {
+                        _ = AXObserverAddNotification(obs, axApp, note, refcon)
+                    }
+                    if let element {
+                        _ = AXObserverAddNotification(obs, element, kAXValueChangedNotification as CFString, refcon)
+                        _ = AXObserverAddNotification(obs, element, kAXSelectedTextChangedNotification as CFString, refcon)
+                    }
+                    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
+                    observer = obs
+                    observedPID = pid
+                    observedAppElement = axApp
+                    observedFocusedElement = element
                 }
-                if let element {
-                    _ = AXObserverAddNotification(obs, element, kAXValueChangedNotification as CFString, refcon)
-                    _ = AXObserverAddNotification(obs, element, kAXSelectedTextChangedNotification as CFString, refcon)
-                }
-                CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
-                observer = obs
-                observedAppElement = axApp
-                observedFocusedElement = element
             }
         }
 
+        fallbackTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .milliseconds(120), repeating: .milliseconds(120), leeway: .milliseconds(25))
+        timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200), leeway: .milliseconds(30))
         timer.setEventHandler { [weak self] in
-            self?.onDriftSignal?()
+            guard let self, self.isActive else { return }
+            // Gate fallback polling to notification-idle windows so active AXObserver signals do not double-probe.
+            if CFAbsoluteTimeGetCurrent() - self.lastObserverSignalAt < 0.18 {
+                return
+            }
+            self.onDriftSignal?()
         }
         timer.resume()
         fallbackTimer = timer
     }
 
-    func stop() {
+    /// Pauses drift monitoring immediately when the overlay hides while keeping the `AXObserver`
+    /// warm for the same `(pid, element)` to avoid per-keystroke observer churn.
+    func pause() {
+        isActive = false
         fallbackTimer?.cancel()
         fallbackTimer = nil
         pendingCallback = false
         onDriftSignal = nil
+    }
 
+    /// Fully detaches and releases the `AXObserver` (called on app switch, engine stop, or teardown).
+    func teardown() {
+        pause()
+        teardownObserverOnly()
+    }
+
+    private func teardownObserverOnly() {
         if let obs = observer {
             let appNotes: [CFString] = [
                 kAXValueChangedNotification as CFString,
@@ -2385,16 +2451,19 @@ private final class OverlayAXDriftMonitor {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
             observer = nil
         }
+        observedPID = 0
         observedAppElement = nil
         observedFocusedElement = nil
     }
 
     private func scheduleSignal() {
-        guard !pendingCallback else { return }
+        guard isActive, !pendingCallback else { return }
+        lastObserverSignalAt = CFAbsoluteTimeGetCurrent()
         pendingCallback = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.pendingCallback = false
+            guard self.isActive else { return }
             self.onDriftSignal?()
         }
     }

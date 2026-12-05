@@ -80,11 +80,27 @@ public enum OverlayDriftGuard {
             } else {
                 // `observedLine` may come from a single visual line (`AXLineTextMarkerRangeForTextMarker`)
                 // while `renderedLine` came from a multi-line soft-wrapped paragraph: allow a strict suffix
-                // match when nothing changed, while catching any appended, deleted, or replaced character.
+                // match only at a plausible soft-wrap boundary (whitespace/punctuation), while catching
+                // appended, deleted (including repeated trailing chars like "aaaa" -> "aaa"), or replaced text.
                 let compareWindow = min(32, min(renderedLine.count, observedLine.count))
-                if observedLine.count <= renderedLine.count {
-                    if !renderedLine.hasSuffix(String(observedLine.suffix(compareWindow))) {
+                if observedLine.count == renderedLine.count {
+                    if String(renderedLine.suffix(compareWindow)) != String(observedLine.suffix(compareWindow)) {
                         return true
+                    }
+                } else if observedLine.count < renderedLine.count {
+                    let obsTail = String(observedLine.suffix(compareWindow))
+                    if !renderedLine.hasSuffix(obsTail) {
+                        return true
+                    }
+                    // Guard against trailing deletion on repeated characters (e.g. "aaaa" -> "aaa"):
+                    // a shorter visual-line slice from a soft wrap must sit after a non-alphanumeric boundary.
+                    if observedLine.count < renderedLine.count,
+                       let boundaryIdx = renderedLine.index(renderedLine.endIndex, offsetBy: -observedLine.count, limitedBy: renderedLine.startIndex),
+                       boundaryIdx > renderedLine.startIndex {
+                        let charBeforeSlice = renderedLine[renderedLine.index(before: boundaryIdx)]
+                        if charBeforeSlice.isLetter || charBeforeSlice.isNumber {
+                            return true
+                        }
                     }
                 } else {
                     if !observedLine.hasSuffix(String(renderedLine.suffix(compareWindow))) {

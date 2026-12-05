@@ -89,6 +89,50 @@ final class OverlayDriftGuardTests: XCTestCase {
             axRect: nil
         )
         XCTAssertTrue(OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: clearedLine))
+
+        // Repeated trailing character deletion ("aaaa" -> "aaa") must still be detected even when axRect is nil.
+        let repeatedRendered = RenderedOverlayAnchor(
+            textBeforeCursor: "aaaa",
+            isFallbackText: false,
+            caretLocation: nil,
+            rawAXRect: CGRect(x: 300, y: 400, width: 8, height: 16)
+        )
+        let repeatedDeleted = ObservedOverlayAXState(
+            focusLost: false,
+            textBeforeCursor: "aaa",
+            caretLocation: nil,
+            selectionLength: 0,
+            axRect: nil
+        )
+        XCTAssertTrue(OverlayDriftGuard.shouldDismiss(rendered: repeatedRendered, observed: repeatedDeleted))
+    }
+
+    func testDoesNotFalseDismissAtSoftWrappedLineStartOrTransientAXMiss() {
+        // When caret sits at the start of a soft-wrapped visual line, paragraph fallback or nil text
+        // with unchanged caret rect must NOT falsely dismiss the overlay.
+        let rendered = RenderedOverlayAnchor(
+            textBeforeCursor: "how to use ",
+            isFallbackText: false,
+            caretLocation: nil,
+            rawAXRect: CGRect(x: 646, y: 563, width: 0, height: 16)
+        )
+        let softWrapUnknownLineText = ObservedOverlayAXState(
+            focusLost: false,
+            textBeforeCursor: nil,
+            caretLocation: nil,
+            selectionLength: 0,
+            axRect: CGRect(x: 646, y: 563, width: 0, height: 16)
+        )
+        XCTAssertFalse(OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: softWrapUnknownLineText))
+
+        let transientAXMiss = ObservedOverlayAXState(
+            focusLost: false,
+            textBeforeCursor: nil,
+            caretLocation: nil,
+            selectionLength: nil,
+            axRect: nil
+        )
+        XCTAssertFalse(OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: transientAXMiss))
     }
 
     func testDismissesOnFocusLossNonEmptySelectionCaretIndexOrRectDrift() {
