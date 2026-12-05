@@ -513,6 +513,132 @@ final class AXCaretContext {
         return true
     }
 
+    /// Lightweight O(1) live probe used while a ghost overlay is visible to detect external text or caret
+    /// mutations (e.g. remote-desktop synthetic injection, IME commits, voice dictation, or tap timeout gaps)
+    /// that did not pass through `TypingEngine.handleCGEvent`.
+    func probeLiveOverlayState(
+        expectedBundleID: String?,
+        expectedElement: AXUIElement,
+        enableChromiumBridge: Bool
+    ) -> ObservedOverlayAXState {
+        guard AXIsProcessTrusted() else {
+            return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+        guard let app = effectiveFocusedApplication(),
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+        if let expectedBundleID, app.bundleIdentifier != expectedBundleID {
+            return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+        guard let element = resolveFocusedTextElement(app: app, enableChromiumBridge: enableChromiumBridge),
+              CFEqual(element, expectedElement) else {
+            return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+        if hasActiveMarkedText(element) {
+            return ObservedOverlayAXState(focusLost: true, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+        }
+
+        // Path 1: Standard character-range AX API (only when range bounds are valid, so Chromium/Electron
+        // rich editors that report dummy (0, 0) ranges fall through to Path 2 TextMarkers).
+        if let selectedRange = copySelectedRange(element) {
+            if selectedRange.length != 0 {
+                return ObservedOverlayAXState(
+                    focusLost: false,
+                    textBeforeCursor: nil,
+                    caretLocation: selectedRange.location,
+                    selectionLength: selectedRange.length,
+                    axRect: nil
+                )
+            }
+            let prevCandidate = selectedRange.location > 0 ? boundsForRange(element, location: selectedRange.location - 1, length: 1) : nil
+            let caretCandidate = boundsForRange(element, location: selectedRange.location, length: 0)
+            if let (rect, _) = Self.resolveCaretRect(prevCharRect: prevCandidate, caretRect: caretCandidate) {
+                let windowStart = max(0, selectedRange.location - 64)
+                let beforeLen = selectedRange.location - windowStart
+                var textBefore: String?
+                if beforeLen == 0 {
+                    textBefore = ""
+                } else if let slice = stringForRange(element, location: windowStart, length: beforeLen) {
+                    textBefore = slice
+                } else if let fullValue = copyStringAttribute(element, attribute: kAXValueAttribute as String) {
+                    let ns = fullValue as NSString
+                    if selectedRange.location <= ns.length {
+                        textBefore = ns.substring(with: NSRange(location: windowStart, length: beforeLen))
+                    }
+                }
+                return ObservedOverlayAXState(
+                    focusLost: false,
+                    textBeforeCursor: textBefore,
+                    caretLocation: selectedRange.location,
+                    selectionLength: 0,
+                    axRect: rect
+                )
+            }
+        }
+
+        // Path 2: WebKit / Chromium / Electron contenteditable TextMarker API.
+        if let markerRange = copySelectedTextMarkerRange(element) {
+            var lenRef: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                "AXLengthForTextMarkerRange" as CFString,
+                markerRange,
+                &lenRef
+            ) == .success, let num = lenRef as? NSNumber, num.intValue > 0 {
+                return ObservedOverlayAXState(
+                    focusLost: false,
+                    textBeforeCursor: nil,
+                    caretLocation: nil,
+                    selectionLength: num.intValue,
+                    axRect: nil
+                )
+            }
+
+            let endMarker = AXTextMarkerRangeCopyEndMarker(markerRange)
+            var prevCandidate: CGRect?
+            var prevMarkerRef: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                "AXPreviousTextMarkerForTextMarker" as CFString,
+                endMarker,
+                &prevMarkerRef
+            ) == .success, let prevMarkerRef,
+               let prevRangeRef = makeMarkerRange(element: element, start: prevMarkerRef, end: endMarker) {
+                prevCandidate = boundsForTextMarkerRange(element: element, markerRange: prevRangeRef)
+            }
+            let collapsedCandidate = boundsForTextMarkerRange(element: element, markerRange: markerRange)
+            let resolvedRect = Self.resolveCaretRect(prevCharRect: prevCandidate, caretRect: collapsedCandidate)?.rect
+
+            var textBefore: String?
+            var lineRangeRef: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                "AXLineTextMarkerRangeForTextMarker" as CFString,
+                endMarker,
+                &lineRangeRef
+            ) == .success, let lineRangeRef {
+                let lineStart = AXTextMarkerRangeCopyStartMarker(lineRangeRef as! AXTextMarkerRange)
+                if CFEqual(lineStart, endMarker) {
+                    textBefore = ""
+                } else if let beforeRangeRef = makeMarkerRange(element: element, start: lineStart, end: endMarker),
+                          let raw = stringForTextMarkerRange(element: element, markerRange: beforeRangeRef) {
+                    textBefore = String(raw.suffix(80))
+                }
+            }
+
+            return ObservedOverlayAXState(
+                focusLost: false,
+                textBeforeCursor: textBefore,
+                caretLocation: nil,
+                selectionLength: 0,
+                axRect: resolvedRect
+            )
+        }
+
+        return ObservedOverlayAXState(focusLost: false, textBeforeCursor: nil, caretLocation: nil, selectionLength: nil, axRect: nil)
+    }
+
     private func focusedElement(forPID pid: pid_t) -> AXUIElement? {
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, Self.axIPCDeadlineSeconds)

@@ -21,6 +21,7 @@ final class TypingEngine {
     private let inputGuard: InputGuard
     private let axContext = AXCaretContext()
     private let overlay = GhostOverlayWindow()
+    private let overlayDriftMonitor = OverlayAXDriftMonitor()
     private let stateLock = NSRecursiveLock()
 
     private var tapThread: Thread?
@@ -893,6 +894,10 @@ final class TypingEngine {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
+            // Keystrokes may have bypassed the tap while macOS had it disabled; drop any visible ghost text
+            // and stale buffer so it cannot stay overlaid on newly typed characters.
+            visualCalibrator.invalidateInFlightCaptures()
+            dismissOverlay(clearBuffer: true)
             axContext.recordOverlayOutcome("tapRecovered=\(count)")
             return Unmanaged.passUnretained(event)
         }
@@ -993,7 +998,7 @@ final class TypingEngine {
             let acceptedAppName = activeAppName ?? lastObservedAppName
 
             overlayRenderGeneration &+= 1
-            overlay.hide()
+            hideOverlay()
             activeCandidates.removeAll(keepingCapacity: true)
             activeSnapshot = nil
             activeVisualLineKey = nil
@@ -1050,7 +1055,7 @@ final class TypingEngine {
                 let capturedSnippetUpdatedAt = match.snippetUpdatedAt
 
                 overlayRenderGeneration &+= 1
-                overlay.hide()
+                hideOverlay()
                 activeCandidates.removeAll(keepingCapacity: true)
                 activeSnapshot = nil
                 rollingBuffer.removeAll(keepingCapacity: true)
@@ -1217,7 +1222,7 @@ final class TypingEngine {
             let textToInsert = shouldAddSpace ? (rawInsertSuffix + " ") : rawInsertSuffix
 
             overlayRenderGeneration &+= 1
-            overlay.hide()
+            hideOverlay()
             activeCandidates.removeAll(keepingCapacity: true)
             activeSnapshot = nil
 
@@ -1277,7 +1282,7 @@ final class TypingEngine {
         if keyCode == kVK_Escape, overlay.isVisible {
             pendingSpaceUndo = nil
             overlayRenderGeneration &+= 1
-            overlay.hide()
+            hideOverlay()
             activeCandidates.removeAll(keepingCapacity: true)
             activeSnapshot = nil
             return nil
@@ -1290,7 +1295,7 @@ final class TypingEngine {
                 suppressedWordOnce = nil
                 visualScrollGeneration &+= 1
                 overlayRenderGeneration &+= 1
-                overlay.hide()
+                hideOverlay()
                 activeCandidates.removeAll(keepingCapacity: true)
                 activeSnapshot = nil
                 if flags.contains(.maskCommand) {
@@ -1349,7 +1354,7 @@ final class TypingEngine {
             }
 
             overlayRenderGeneration &+= 1
-            overlay.hide()
+            hideOverlay()
             activeCandidates.removeAll(keepingCapacity: true)
             activeSnapshot = nil
             if !rollingBuffer.isEmpty {
@@ -1379,7 +1384,7 @@ final class TypingEngine {
             if keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter {
                 debounceWorkItem?.cancel()
                 overlayRenderGeneration &+= 1
-                overlay.hide()
+                hideOverlay()
                 activeCandidates.removeAll(keepingCapacity: true)
                 activeSnapshot = nil
                 activeVisualLineKey = nil
@@ -1492,7 +1497,7 @@ final class TypingEngine {
                     ) {
                         debounceWorkItem?.cancel()
                         overlayRenderGeneration &+= 1
-                        overlay.hide()
+                        hideOverlay()
                         activeCandidates.removeAll(keepingCapacity: true)
                         activeSnapshot = nil
                         lastCapturedDocumentStart = false
@@ -1611,7 +1616,7 @@ final class TypingEngine {
             if let last = typed.last, (last.isLetter && last.isASCII) || last == "'" || last == "’" || shouldTriggerSnippetKey {
                 // Immediately hide the previous character's overlay so a newly typed glyph never renders underneath stale ghost text!
                 overlayRenderGeneration &+= 1
-                overlay.hide()
+                hideOverlay()
                 activeCandidates.removeAll(keepingCapacity: true)
                 activeSnapshot = nil
                 activeVisualLineKey = nil
@@ -1623,7 +1628,7 @@ final class TypingEngine {
                 schedulePredictionQuery()
             } else if typed == " " && effectivePhrasePrediction(bundleID: activeBid) {
                 overlayRenderGeneration &+= 1
-                overlay.hide()
+                hideOverlay()
                 activeCandidates.removeAll(keepingCapacity: true)
                 activeSnapshot = nil
                 activeVisualLineKey = nil
@@ -1631,6 +1636,14 @@ final class TypingEngine {
             } else {
                 dismissOverlay(clearBuffer: false)
             }
+        } else {
+            // Unhandled keyDown with empty/nil Unicode string (e.g. remote-desktop synthetic key event or dead key):
+            // never leave stale ghost text frozen over whatever the target editor inserts.
+            pendingSpaceUndo = nil
+            suppressedWordOnce = nil
+            visualScrollGeneration &+= 1
+            visualCalibrator.invalidateInFlightCaptures()
+            dismissOverlay(clearBuffer: true)
         }
 
         return Unmanaged.passUnretained(event)
@@ -1706,7 +1719,7 @@ final class TypingEngine {
             stateLock.lock()
             overlayRenderGeneration &+= 1
             stateLock.unlock()
-            overlay.hide()
+            hideOverlay()
             return
         }
         let nowRoman = InputGuard.isCurrentInputSourceRomanKeyboardLayout()
@@ -1720,7 +1733,7 @@ final class TypingEngine {
             stateLock.lock()
             overlayRenderGeneration &+= 1
             stateLock.unlock()
-            overlay.hide()
+            hideOverlay()
             return
         }
 
@@ -1733,7 +1746,7 @@ final class TypingEngine {
             stateLock.lock()
             overlayRenderGeneration &+= 1
             stateLock.unlock()
-            overlay.hide()
+            hideOverlay()
             if retryCount < 2 {
                 schedulePredictionQuery(delayMs: 18, retryCount: retryCount + 1)
             }
@@ -1756,7 +1769,7 @@ final class TypingEngine {
             stateLock.lock()
             overlayRenderGeneration &+= 1
             stateLock.unlock()
-            overlay.hide()
+            hideOverlay()
             if retryCount < 4 {
                 schedulePredictionQuery(delayMs: 18, retryCount: retryCount + 1)
                 return
@@ -1912,7 +1925,7 @@ final class TypingEngine {
             activeVisualLineKey = nil
             overlayRenderGeneration &+= 1
             stateLock.unlock()
-            overlay.hide()
+            hideOverlay()
 
             // Proactively lock the current line on the first typed word even before a completion appears,
             // so the very first ghost suggestion on this line renders pixel-locked on frame 1.
@@ -1943,6 +1956,7 @@ final class TypingEngine {
         activeSnapshot = snapshot
         activeVisualLineKey = visualContext?.lineKey
         overlayRenderGeneration &+= 1
+        let renderedGeneration = overlayRenderGeneration
         let nowTime = CFAbsoluteTimeGetCurrent()
         if let frontBundle {
             let resolvedName = targetApp?.localizedName ?? frontBundle
@@ -1984,6 +1998,19 @@ final class TypingEngine {
             font: snapshot.font,
             opacity: ghostOpacity
         )
+
+        if let focusedElement = snapshot.focusedElement {
+            var elementPID: pid_t = 0
+            let targetPID: pid_t
+            if AXUIElementGetPid(focusedElement, &elementPID) == .success, elementPID > 0 {
+                targetPID = elementPID
+            } else {
+                targetPID = targetApp?.processIdentifier ?? 0
+            }
+            overlayDriftMonitor.start(pid: targetPID, element: focusedElement) { [weak self] in
+                self?.checkOverlayDriftIfStillCurrent(generation: renderedGeneration)
+            }
+        }
 
         if let vCtx = visualContext, !vCtx.resolution.isLineLocked {
             visualCalibrator.requestLineLockIfNeeded(
@@ -2057,6 +2084,63 @@ final class TypingEngine {
         )
     }
 
+    private func hideOverlay() {
+        stopOverlayDriftMonitor()
+        overlay.hide()
+    }
+
+    private func stopOverlayDriftMonitor() {
+        if Thread.isMainThread {
+            overlayDriftMonitor.stop()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.overlay.isVisible else { return }
+                self.overlayDriftMonitor.stop()
+            }
+        }
+    }
+
+    private func checkOverlayDriftIfStillCurrent(generation: UInt64) {
+        stateLock.lock()
+        guard isEnabled,
+              overlay.isVisible,
+              overlayRenderGeneration == generation,
+              let snap = activeSnapshot,
+              let expectedElement = snap.focusedElement else {
+            stateLock.unlock()
+            overlayDriftMonitor.stop()
+            return
+        }
+        let expectedBundle = activeBundleID
+        let bridge = enableChromiumBridge
+        stateLock.unlock()
+
+        let observed = axContext.probeLiveOverlayState(
+            expectedBundleID: expectedBundle,
+            expectedElement: expectedElement,
+            enableChromiumBridge: bridge
+        )
+        let rendered = RenderedOverlayAnchor(
+            textBeforeCursor: snap.textBeforeCursor,
+            isFallbackText: snap.isFallbackText,
+            caretLocation: snap.caretLocation,
+            rawAXRect: snap.rawAXRect
+        )
+        if OverlayDriftGuard.shouldDismiss(rendered: rendered, observed: observed) {
+            stateLock.lock()
+            let stillSameGen = (overlayRenderGeneration == generation && overlay.isVisible)
+            if stillSameGen {
+                visualScrollGeneration &+= 1
+            }
+            stateLock.unlock()
+            if stillSameGen {
+                axContext.recordOverlayOutcome("axDriftDismiss")
+                visualCalibrator.invalidateInFlightCaptures()
+                dismissOverlay(clearBuffer: true)
+            }
+        }
+    }
+
     private func dismissOverlay(clearBuffer: Bool) {
         stateLock.lock()
         debounceWorkItem?.cancel()
@@ -2072,7 +2156,7 @@ final class TypingEngine {
             suppressedWordOnce = nil
         }
         stateLock.unlock()
-        overlay.hide()
+        hideOverlay()
     }
 
     /// Reconstructs the current line's text up to and including `typedWord`, accounting for fast keystroke rollover
@@ -2216,4 +2300,102 @@ final class TypingEngine {
         kVK_PageUp,
         kVK_PageDown
     ]
+}
+
+/// Watches the focused target application while a ghost overlay is visible using an `AXObserver`
+/// (`AXValueChanged`, `AXSelectedTextChanged`, `AXFocusedUIElementChanged`) plus a lightweight
+/// 120 ms fallback timer, and tears everything down the moment the overlay hides.
+private final class OverlayAXDriftMonitor {
+    private var observer: AXObserver?
+    private var observedAppElement: AXUIElement?
+    private var observedFocusedElement: AXUIElement?
+    private var fallbackTimer: DispatchSourceTimer?
+    private var pendingCallback = false
+    private var onDriftSignal: (() -> Void)?
+
+    deinit {
+        stop()
+    }
+
+    func start(pid: pid_t, element: AXUIElement?, onDriftSignal: @escaping () -> Void) {
+        assert(Thread.isMainThread)
+        stop()
+        self.onDriftSignal = onDriftSignal
+
+        if AXIsProcessTrusted(), pid > 0 {
+            var created: AXObserver?
+            let err = AXObserverCreate(pid, { _, _, _, refcon in
+                guard let refcon else { return }
+                let monitor = Unmanaged<OverlayAXDriftMonitor>.fromOpaque(refcon).takeUnretainedValue()
+                monitor.scheduleSignal()
+            }, &created)
+            if err == .success, let obs = created {
+                let refcon = Unmanaged.passUnretained(self).toOpaque()
+                let axApp = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(axApp, 0.05)
+                let appNotes: [CFString] = [
+                    kAXValueChangedNotification as CFString,
+                    kAXSelectedTextChangedNotification as CFString,
+                    kAXFocusedUIElementChangedNotification as CFString
+                ]
+                for note in appNotes {
+                    _ = AXObserverAddNotification(obs, axApp, note, refcon)
+                }
+                if let element {
+                    _ = AXObserverAddNotification(obs, element, kAXValueChangedNotification as CFString, refcon)
+                    _ = AXObserverAddNotification(obs, element, kAXSelectedTextChangedNotification as CFString, refcon)
+                }
+                CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
+                observer = obs
+                observedAppElement = axApp
+                observedFocusedElement = element
+            }
+        }
+
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(120), repeating: .milliseconds(120), leeway: .milliseconds(25))
+        timer.setEventHandler { [weak self] in
+            self?.onDriftSignal?()
+        }
+        timer.resume()
+        fallbackTimer = timer
+    }
+
+    func stop() {
+        fallbackTimer?.cancel()
+        fallbackTimer = nil
+        pendingCallback = false
+        onDriftSignal = nil
+
+        if let obs = observer {
+            let appNotes: [CFString] = [
+                kAXValueChangedNotification as CFString,
+                kAXSelectedTextChangedNotification as CFString,
+                kAXFocusedUIElementChangedNotification as CFString
+            ]
+            if let axApp = observedAppElement {
+                for note in appNotes {
+                    _ = AXObserverRemoveNotification(obs, axApp, note)
+                }
+            }
+            if let element = observedFocusedElement {
+                _ = AXObserverRemoveNotification(obs, element, kAXValueChangedNotification as CFString)
+                _ = AXObserverRemoveNotification(obs, element, kAXSelectedTextChangedNotification as CFString)
+            }
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
+            observer = nil
+        }
+        observedAppElement = nil
+        observedFocusedElement = nil
+    }
+
+    private func scheduleSignal() {
+        guard !pendingCallback else { return }
+        pendingCallback = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingCallback = false
+            self.onDriftSignal?()
+        }
+    }
 }

@@ -21,7 +21,18 @@ public final class InputGuard {
         // Credential managers
         "com.1password.1password",
         "com.apple.keychainaccess",
-        "com.bitwarden.desktop"
+        "com.bitwarden.desktop",
+        // Remote desktop clients (avoid competing with host-side WordTail / remote IMEs)
+        "com.youqu.todesk.mac",
+        "com.apple.ScreenSharing",
+        "com.carriez.flutter_hbb",
+        "tv.parsec.www",
+        "com.philandro.anydesk",
+        "com.p5sys.jump.mac.viewer",
+        "com.moonlight-stream.Moonlight",
+        "com.teamviewer.TeamViewer",
+        "com.realvnc.vncviewer",
+        "com.microsoft.rdc.macos"
     ]
 
     private let defaults: UserDefaults
