@@ -481,6 +481,11 @@ public final class AdaptiveCorrectionStore {
 }
 
 public enum ObviousTypoCorrector {
+    /// `Space` stays a plain space by default so WordTail never unexpectedly rewrites or fills words on Space.
+    /// Users can opt into Space auto-correction or sentence-start capitalization explicitly in Preferences.
+    public static let defaultAutoCorrectOnSpace = false
+    public static let defaultAutoCapitalizeSentences = false
+
     /// Non-English developer identifiers, CLI binaries, and file formats that should never be auto-corrected or capitalized.
     public static let developerSafeWords: Set<String> = [
         "repo", "repos", "init", "inits", "config", "configs", "cfg", "env", "envs",
@@ -970,6 +975,7 @@ public enum ObviousTypoCorrector {
         historyStore: UserHistoryStore?,
         validWordChecker: (String) -> Bool = TypingHabitTracker.defaultValidEnglishWordCheck
     ) -> SpaceTransformResult? {
+        guard autoCorrectTypos || autoCapitalizeSentences else { return nil }
         guard !word.isEmpty, word.count <= 24 else { return nil }
         guard word.allSatisfy({ ($0.isASCII && $0.isLetter) || isApostrophe($0) }) else { return nil }
 
@@ -1159,6 +1165,7 @@ public enum ObviousTypoCorrector {
         autoCapitalizeSentences: Bool,
         adaptiveStore: AdaptiveCorrectionStore? = nil
     ) -> Bool {
+        guard autoCorrectTypos || autoCapitalizeSentences else { return false }
         guard !word.isEmpty, word.count <= 24 else { return false }
         guard word.allSatisfy({ ($0.isASCII && $0.isLetter) || isApostrophe($0) }) else { return false }
         if word.dropFirst().contains(where: \.isUppercase) { return false }

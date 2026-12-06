@@ -224,9 +224,9 @@ struct PreferencesSettingsView: View {
 
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Auto-Correct Typos & Contractions")
+                            Text("Auto-Correct on Space")
                                 .font(.system(size: 13, weight: .medium))
-                            Text("Fixes obvious typos & patterns (im → I'm, teh → the) on Tab/Space; ⌫ undoes & learns")
+                            Text("Replaces obvious typos & contractions (im → I'm, teh → the) on Space; Tab inline fixes stay active")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
@@ -245,7 +245,7 @@ struct PreferencesSettingsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Auto-Capitalize Sentences")
                                 .font(.system(size: 13, weight: .medium))
-                            Text("Capitalizes sentence starts and standalone “I” on Space (skips CLI commands)")
+                            Text("Capitalizes sentence starts and standalone “I” on Space when enabled (skips CLI commands)")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }

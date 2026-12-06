@@ -66,7 +66,7 @@ Different macOS toolkits (Cocoa `NSTextView`, Chromium `contenteditable`, Electr
 | --- | --- |
 | `Tab` | Accept visible word/phrase completion or inline typo fix (`→ word`) |
 | `⌥ →` | Accept **1 word** of a multi-word phrase completion (`as `, leaving `I'm concerned`) |
-| `Space` | Auto-correct contractions/typos (`im` → `I'm`, `teh` → `the`) & capitalize sentence starts |
+| `Space` | Normal space by default (optional Space auto-correct & sentence capitalization can be enabled in Preferences) |
 | `⌫` (after `Space`) | Revert an auto-correction immediately (no re-correct loop; 2× mutes trigger) |
 | `⌥ ]` / `⌥ [` | Cycle next / previous single-word candidate (top 5 matches) |
 | `Esc` | Dismiss visible ghost completion |

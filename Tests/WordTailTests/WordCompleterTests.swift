@@ -2395,4 +2395,96 @@ final class WordCompleterTests: XCTestCase {
             )
         }
     }
+
+    func testPlainSpaceDefaultsNeverRewriteWordsWhileTabInlineFixesRemainAvailable() {
+        XCTAssertFalse(ObviousTypoCorrector.defaultAutoCorrectOnSpace)
+        XCTAssertFalse(ObviousTypoCorrector.defaultAutoCapitalizeSentences)
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wordtail-plain-space-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let adaptiveStore = AdaptiveCorrectionStore(fileURL: dir.appendingPathComponent("adaptive.json"))
+        adaptiveStore.recordObservedCorrection(mistype: "rea", corrected: "related", persistAsync: false)
+        adaptiveStore.recordObservedCorrection(mistype: "rea", corrected: "related", persistAsync: false)
+
+        let historyStore = UserHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let completer = WordCompleter(
+            spellCompleter: MockSpellCompleter { _, _ in [] },
+            historyStore: historyStore,
+            adaptiveStore: adaptiveStore
+        )
+
+        // Default Space settings keep Space purely a normal space: no learned replacements, typos, brands, or sentence caps.
+        let spaceCases: [(word: String, context: String, atDocStart: Bool)] = [
+            ("rea", "use rea", false),
+            ("teh", "fix teh", false),
+            ("im", "im", true),
+            ("iphone", "my iphone", false),
+            ("monday", "on monday", false),
+            ("hello", "hello", true),
+            ("i", "so i", false),
+            ("is", "git is", true)
+        ]
+
+        for c in spaceCases {
+            XCTAssertFalse(
+                ObviousTypoCorrector.needsLiveSentenceContextOnSpace(
+                    forWord: c.word,
+                    rollingBuffer: c.context,
+                    autoCorrectTypos: ObviousTypoCorrector.defaultAutoCorrectOnSpace,
+                    autoCapitalizeSentences: ObviousTypoCorrector.defaultAutoCapitalizeSentences,
+                    adaptiveStore: adaptiveStore
+                ),
+                "Space should not require live AX context when defaults are off for '\(c.word)'"
+            )
+            XCTAssertNil(
+                ObviousTypoCorrector.evaluateSpaceTransform(
+                    forWord: c.word,
+                    lineContextIncludingWord: c.context,
+                    isAtDocumentStart: c.atDocStart,
+                    sliceStartsAtDocumentZero: c.atDocStart,
+                    autoCorrectTypos: ObviousTypoCorrector.defaultAutoCorrectOnSpace,
+                    autoCapitalizeSentences: ObviousTypoCorrector.defaultAutoCapitalizeSentences,
+                    adaptiveStore: adaptiveStore,
+                    habitTracker: nil,
+                    historyStore: historyStore
+                ),
+                "Space should stay plain by default for '\(c.word)'"
+            )
+        }
+
+        // Tab inline typo fixes and normal completions remain active even while Space auto-correct is off by default.
+        XCTAssertTrue(completer.enableInlineTypoFix)
+        let tehFix = completer.complete(textBeforeCursor: "teh")
+        XCTAssertEqual(tehFix?.fullWord, "the")
+        XCTAssertEqual(tehFix?.isTypoCorrection, true)
+
+        let definatelyFix = completer.complete(textBeforeCursor: "definately")
+        XCTAssertEqual(definatelyFix?.fullWord, "definitely")
+        XCTAssertEqual(definatelyFix?.isTypoCorrection, true)
+
+        let prefixCompletion = completer.complete(textBeforeCursor: "im")
+        XCTAssertEqual(prefixCompletion?.fullWord, "imessage")
+        XCTAssertEqual(prefixCompletion?.isTypoCorrection, false)
+
+        let learnedFix = completer.complete(textBeforeCursor: "rea")
+        XCTAssertEqual(learnedFix?.fullWord, "related")
+        XCTAssertEqual(learnedFix?.isTypoCorrection, true)
+
+        // Opting into Space auto-correct explicitly still works as before.
+        XCTAssertEqual(
+            ObviousTypoCorrector.evaluateSpaceTransform(
+                forWord: "teh",
+                lineContextIncludingWord: "fix teh",
+                autoCorrectTypos: true,
+                autoCapitalizeSentences: false,
+                adaptiveStore: adaptiveStore,
+                habitTracker: nil,
+                historyStore: historyStore
+            )?.replacementText,
+            "the"
+        )
+    }
 }

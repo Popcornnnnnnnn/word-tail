@@ -416,8 +416,8 @@ final class SettingsViewModel: ObservableObject {
         self.visualLockStatusText = "Active · Codex (+0.05 pt) · 18 lines locked"
         self.ghostOpacity = 0.38
         self.appendSpaceOnAccept = true
-        self.autoCorrectOnSpace = true
-        self.autoCapitalizeSentences = true
+        self.autoCorrectOnSpace = ObviousTypoCorrector.defaultAutoCorrectOnSpace
+        self.autoCapitalizeSentences = ObviousTypoCorrector.defaultAutoCapitalizeSentences
         self.enablePhrasePrediction = true
         self.enableHabitLearning = true
         self.enableKeyStatsTracking = true

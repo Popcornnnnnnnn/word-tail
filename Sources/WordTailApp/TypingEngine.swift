@@ -133,13 +133,12 @@ final class TypingEngine {
     var autoCorrectOnSpace: Bool {
         get {
             if UserDefaults.standard.object(forKey: "WordTailAutoCorrectOnSpace") == nil {
-                return true
+                return ObviousTypoCorrector.defaultAutoCorrectOnSpace
             }
             return UserDefaults.standard.bool(forKey: "WordTailAutoCorrectOnSpace")
         }
         set {
             UserDefaults.standard.set(newValue, forKey: "WordTailAutoCorrectOnSpace")
-            completer.enableInlineTypoFix = newValue
             if !newValue {
                 stateLock.lock()
                 pendingSpaceUndo = nil
@@ -151,7 +150,7 @@ final class TypingEngine {
     var autoCapitalizeSentences: Bool {
         get {
             if UserDefaults.standard.object(forKey: "WordTailAutoCapitalizeSentences") == nil {
-                return true
+                return ObviousTypoCorrector.defaultAutoCapitalizeSentences
             }
             return UserDefaults.standard.bool(forKey: "WordTailAutoCapitalizeSentences")
         }
@@ -519,9 +518,7 @@ final class TypingEngine {
         completer.bilingualSpacingProvider = { [weak self] bundleID in
             self?.effectiveBilingualSpacing(bundleID: bundleID) ?? false
         }
-        completer.inlineTypoFixProvider = { [weak self] bundleID in
-            self?.effectiveAutoCorrectOnSpace(bundleID: bundleID) ?? true
-        }
+        completer.inlineTypoFixProvider = nil
         completer.phrasePredictionProvider = { [weak self] bundleID in
             self?.effectivePhrasePrediction(bundleID: bundleID) ?? true
         }
@@ -564,9 +561,6 @@ final class TypingEngine {
         completer.habitTracker = habitTracker
         completer.adaptiveStore = adaptiveStore
         completer.phrasePredictor = phrasePredictor
-        if UserDefaults.standard.object(forKey: "WordTailAutoCorrectOnSpace") != nil {
-            completer.enableInlineTypoFix = UserDefaults.standard.bool(forKey: "WordTailAutoCorrectOnSpace")
-        }
         if UserDefaults.standard.object(forKey: "WordTailEnablePhrasePrediction") != nil {
             completer.enablePhrasePrediction = UserDefaults.standard.bool(forKey: "WordTailEnablePhrasePrediction")
         }
@@ -1160,7 +1154,6 @@ final class TypingEngine {
                 return nil
             }
 
-            let allowAutoCorrect = effectiveAutoCorrectOnSpace(bundleID: acceptedBundle)
             let allowAutoCap = effectiveAutoCapitalizeSentences(bundleID: acceptedBundle)
             let allowPhrasePred = effectivePhrasePrediction(bundleID: acceptedBundle)
             let shouldAddSpace = BilingualSpacingGuard.needsTrailingSpace(
@@ -1179,8 +1172,7 @@ final class TypingEngine {
                !match.fullWord.contains(" "),
                !prefixIsAllCaps {
                 let lowerFull = match.fullWord.lowercased()
-                if allowAutoCorrect,
-                   !adaptiveStore.isMuted(lowerFull),
+                if !adaptiveStore.isMuted(lowerFull),
                    let cased = (match.prefix == match.prefix.lowercased() ? historyStore.customPinnedCasing(for: lowerFull) : nil)
                     ?? ObviousTypoCorrector.canonicalBrandCasing[lowerFull]
                     ?? (match.prefix == match.prefix.lowercased() ? ObviousTypoCorrector.dictionaryProperNounCasing(forLowerWord: lowerFull) : nil),
