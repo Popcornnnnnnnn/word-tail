@@ -276,4 +276,41 @@ final class AppLaunchGuardTests: XCTestCase {
             .map(String.init)
         XCTAssertEqual(recordedArgs, [targetApp.path, "--args", "--open-settings"])
     }
+
+    func testShowDockIconDefaultsToMenuBarOnlyAndHonorsExplicitPreference() throws {
+        let suiteName = "app.wordtail.tests.dock.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+
+        XCTAssertFalse(AppLaunchGuard.defaultShowDockIcon)
+        XCTAssertFalse(
+            AppLaunchGuard.resolveShowDockIcon(from: defaults),
+            "WordTail should stay hidden from the Dock and run in the menu bar only by default"
+        )
+
+        defaults.set(true, forKey: AppLaunchGuard.showDockIconDefaultsKey)
+        XCTAssertTrue(AppLaunchGuard.resolveShowDockIcon(from: defaults))
+
+        defaults.set(false, forKey: AppLaunchGuard.showDockIconDefaultsKey)
+        XCTAssertFalse(AppLaunchGuard.resolveShowDockIcon(from: defaults))
+    }
+
+    func testBundleInfoPlistEnablesLSUIElementByDefault() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plistURL = packageRoot.appendingPathComponent("Resources/Info.plist")
+        let data = try Data(contentsOf: plistURL)
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(
+            plist["LSUIElement"] as? Bool,
+            true,
+            "LSUIElement must be true so macOS never flashes a Dock icon on default menu-bar-only launches"
+        )
+    }
 }

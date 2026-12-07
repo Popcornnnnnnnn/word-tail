@@ -602,7 +602,7 @@ struct PreferencesSettingsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Show Icon in Dock & App Switcher")
                                 .font(.system(size: 13, weight: .medium))
-                            Text("Turn off if you prefer running in the top menu bar only")
+                            Text("Off by default to keep WordTail in the top menu bar only")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }

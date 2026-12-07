@@ -15,6 +15,17 @@ public enum AppCLIAction: Equatable, Sendable {
 public enum AppLaunchGuard {
     public static let expectedBundleIdentifier = "app.wordtail.macos"
     public static let reopenSettingsNotificationName = Notification.Name("app.wordtail.macos.reopenSettings")
+    public static let showDockIconDefaultsKey = "WordTailShowDockIcon"
+    public static let defaultShowDockIcon = false
+
+    /// Resolves whether WordTail should show in the Dock & App Switcher (`.regular`) or run
+    /// in the top menu bar only (`.accessory`), defaulting to menu-bar-only when unset.
+    public static func resolveShowDockIcon(from defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: showDockIconDefaultsKey) != nil else {
+            return defaultShowDockIcon
+        }
+        return defaults.bool(forKey: showDockIconDefaultsKey)
+    }
 
     public static let helpText = """
         WordTail — Zero-LLM inline ghost-text autocomplete for macOS

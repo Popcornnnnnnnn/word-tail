@@ -166,12 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyDockVisibilityPreference() {
-        let showDock: Bool
-        if UserDefaults.standard.object(forKey: "WordTailShowDockIcon") == nil {
-            showDock = true
-        } else {
-            showDock = UserDefaults.standard.bool(forKey: "WordTailShowDockIcon")
-        }
+        let showDock = AppLaunchGuard.resolveShowDockIcon()
         NSApp.setActivationPolicy(showDock ? .regular : .accessory)
     }
 

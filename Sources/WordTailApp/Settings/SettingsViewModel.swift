@@ -206,7 +206,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var showDockIcon: Bool {
         didSet {
             guard !isRefreshing, !isStaticShowcase else { return }
-            UserDefaults.standard.set(showDockIcon, forKey: "WordTailShowDockIcon")
+            UserDefaults.standard.set(showDockIcon, forKey: AppLaunchGuard.showDockIconDefaultsKey)
             let windowToKeep = NSApp.windows.first { $0.title == "WordTail" }
             NSApp.setActivationPolicy(showDockIcon ? .regular : .accessory)
             DispatchQueue.main.async {
@@ -365,11 +365,7 @@ final class SettingsViewModel: ObservableObject {
         self.minPrefix = engine.minimumPrefixLength
         self.minSuffix = engine.minimumSuffixLength
         self.chromiumBridge = engine.enableChromiumBridge
-        if UserDefaults.standard.object(forKey: "WordTailShowDockIcon") == nil {
-            self.showDockIcon = true
-        } else {
-            self.showDockIcon = UserDefaults.standard.bool(forKey: "WordTailShowDockIcon")
-        }
+        self.showDockIcon = AppLaunchGuard.resolveShowDockIcon()
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         let initialSync = engine.syncEngine.statusSnapshot()
         self.syncStatus = initialSync
@@ -435,7 +431,7 @@ final class SettingsViewModel: ObservableObject {
         self.minPrefix = 2
         self.minSuffix = 2
         self.chromiumBridge = true
-        self.showDockIcon = true
+        self.showDockIcon = AppLaunchGuard.defaultShowDockIcon
         self.launchAtLogin = true
         self.insights = insights
         self.learnedBigrams = bigrams
@@ -482,11 +478,7 @@ final class SettingsViewModel: ObservableObject {
         minPrefix = engine.minimumPrefixLength
         minSuffix = engine.minimumSuffixLength
         chromiumBridge = engine.enableChromiumBridge
-        if UserDefaults.standard.object(forKey: "WordTailShowDockIcon") == nil {
-            showDockIcon = true
-        } else {
-            showDockIcon = UserDefaults.standard.bool(forKey: "WordTailShowDockIcon")
-        }
+        showDockIcon = AppLaunchGuard.resolveShowDockIcon()
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         vocabularyEntries = engine.vocabularyEntries()
         phraseEntries = engine.phrasePredictor.allEntries()
