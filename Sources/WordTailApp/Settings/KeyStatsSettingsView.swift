@@ -172,7 +172,7 @@ struct KeyStatsSettingsView: View {
         let effectiveHeatmap = selectedApp?.keyHeatmap ?? ks.keyHeatmap
         let effectiveTotalKeys = selectedApp?.keyPresses ?? ks.totalKeyPresses
 
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 13) {
             headerBar(ks: ks)
 
             if vm.keyStatsRange == .today && !vm.isStaticShowcase {
@@ -216,25 +216,56 @@ struct KeyStatsSettingsView: View {
                 )
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                KeyBreakdownCard(topKeys: ks.topKeys)
-                    .frame(maxWidth: .infinity)
+            SubgridCardPair(
+                leftHeader: {
+                    LinearSectionHeader(
+                        title: "Key Breakdown",
+                        subtitle: "Top 15 most pressed keys"
+                    )
+                },
+                rightHeader: {
+                    LinearSectionHeader(
+                        title: "Key Share Distribution",
+                        subtitle: "Top 7 keys share of total strokes"
+                    )
+                },
+                leftCard: {
+                    KeyBreakdownCard(topKeys: ks.topKeys)
+                },
+                rightCard: {
+                    TopKeysDonutCard(topKeys: ks.topKeys, totalKeyPresses: ks.totalKeyPresses)
+                }
+            )
 
-                TopKeysDonutCard(topKeys: ks.topKeys, totalKeyPresses: ks.totalKeyPresses)
-                    .frame(maxWidth: .infinity)
-            }
-
-            HStack(alignment: .top, spacing: 12) {
-                ShortcutsAndProfileCard(ks: ks)
-                    .frame(maxWidth: .infinity)
-
-                LifetimeInsightsCard(
-                    ks: ks,
-                    mouseCalibrationFactor: vm.mouseCalibrationFactor,
-                    onCalibrateMouse: vm.isStaticShowcase ? nil : { vm.showingMouseCalibrationSheet = true }
-                )
-                .frame(maxWidth: .infinity)
-            }
+            SubgridCardPair(
+                leftHeader: {
+                    LinearSectionHeader(
+                        title: "Shortcuts & Input Balance",
+                        subtitle: "Top key chords, L/R hand ratio & click mix"
+                    )
+                },
+                rightHeader: {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        LinearSectionHeader(
+                            title: "Activity Insights",
+                            subtitle: "Peaks, style & distance benchmarks"
+                        )
+                        Spacer(minLength: 4)
+                        if !vm.isStaticShowcase {
+                            LinearActionButton(title: String(format: "Mouse %.2f×", vm.mouseCalibrationFactor), icon: "ruler") {
+                                vm.showingMouseCalibrationSheet = true
+                            }
+                            .help("Calibrate 10 cm mouse travel factor")
+                        }
+                    }
+                },
+                leftCard: {
+                    ShortcutsAndProfileCard(ks: ks)
+                },
+                rightCard: {
+                    LifetimeInsightsCard(ks: ks)
+                }
+            )
 
             ActivityCalendarCard(
                 days: ks.calendarDays,
@@ -498,11 +529,17 @@ private struct ANSIKeyboardHeatmapView: View {
                     let pct = totalKeys > 0 ? Double(count) / Double(totalKeys) * 100.0 : 0
                     Text("\(KeyCodeMapper.prettyKeyLabel(key.id)): \(formattedInt(count)) (\(String(format: "%.1f%%", pct)))")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(theme.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 } else {
                     Text("\(formattedInt(totalKeys)) keys · \(activeKeys) active keys")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 Spacer()
@@ -905,47 +942,46 @@ private struct ActivityTrendChartCard: View {
         let maxVal = max(1.0, max(buckets.map(\.value).max() ?? 1.0, showLocalComparison ? localMax : 0.0))
         let peakBucket = buckets.max(by: { $0.value < $1.value })
 
+        let activeReadout: (tag: String, text: String, isHover: Bool) = {
+            if let idx = hoveredIndex, idx >= 0, idx < buckets.count {
+                let b = buckets[idx]
+                if showLocalComparison, let localStr = b.formattedLocalValue {
+                    return ("HOVER", "\(b.detailLabel) · All \(b.formattedValue) · This Mac \(localStr)", true)
+                } else {
+                    return ("HOVER", "\(b.detailLabel) · \(b.formattedValue)", true)
+                }
+            }
+            if let peak = peakBucket, peak.value > 0 {
+                let prefix: String = {
+                    if range == .today { return "Busiest" }
+                    return (range == .allTime && dailyTrend.count > 65) ? "Weekly peak" : "Peak"
+                }()
+                return ("PEAK", "\(prefix) · \(peak.detailLabel) (\(peak.formattedValue))", false)
+            }
+            return ("IDLE", "Hover across the chart to inspect exact buckets", false)
+        }()
+
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 LinearSectionHeader(title: range == .today ? (hourlyRecent24h ? "Last 24 Hours" : "24-Hour Activity") : "Activity Trend")
 
-                if let idx = hoveredIndex, idx >= 0, idx < buckets.count {
-                    let b = buckets[idx]
-                    if showLocalComparison, let localStr = b.formattedLocalValue {
-                        Text("\(b.detailLabel) · All \(b.formattedValue) · Mac \(localStr)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(activeMetric.color)
-                    } else {
-                        Text("\(b.detailLabel): \(b.formattedValue)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(activeMetric.color)
-                    }
-                } else if let peak = peakBucket, peak.value > 0 {
-                    let prefix: String = {
-                        if range == .today { return "Busiest" }
-                        return (range == .allTime && dailyTrend.count > 65) ? "Weekly peak" : "Peak"
-                    }()
-                    Text("\(prefix): \(peak.detailLabel) (\(peak.formattedValue))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
+                Spacer(minLength: 8)
 
                 if showLocalComparison {
                     HStack(spacing: 8) {
                         HStack(spacing: 4) {
                             Capsule().fill(activeMetric.color).frame(width: 9, height: 2)
-                            Text("All").font(.system(size: 10)).foregroundStyle(.secondary)
+                            Text("All").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                         }
                         HStack(spacing: 3.5) {
                             HStack(spacing: 1) {
                                 Rectangle().fill(thisMacOrange).frame(width: 2.5, height: 2)
                                 Rectangle().fill(thisMacOrange).frame(width: 2.5, height: 2)
                             }
-                            Text("This Mac").font(.system(size: 10)).foregroundStyle(.secondary)
+                            Text("This Mac").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                         }
                     }
+                    .fixedSize()
                 }
 
                 if range == .today && !isStaticShowcase {
@@ -970,7 +1006,36 @@ private struct ActivityTrendChartCard: View {
             }
 
             LinearCard {
-                VStack(spacing: 4) {
+                VStack(spacing: 0) {
+                    // Reserved single-line telemetry slot eliminates vertical & horizontal layout shift on hover.
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(activeReadout.isHover ? activeMetric.color : Color.secondary.opacity(0.45))
+                            .frame(width: 5.5, height: 5.5)
+
+                        Text(activeReadout.text)
+                            .font(.system(size: 10.5, weight: activeReadout.isHover ? .semibold : .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(activeReadout.isHover ? activeMetric.color : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 8)
+
+                        Text(activeReadout.tag)
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .tracking(0.5)
+                            .foregroundStyle(activeReadout.isHover ? activeMetric.color : Color.secondary.opacity(0.65))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 24)
+                    .background(LinearUI.chromeBg(scheme))
+
+                    Rectangle()
+                        .fill(LinearUI.hairline(scheme))
+                        .frame(height: 1)
+
+                    VStack(spacing: 4) {
                     HStack(alignment: .top, spacing: 6) {
                         // Left Y-Axis Labels
                         VStack {
@@ -1061,10 +1126,11 @@ private struct ActivityTrendChartCard: View {
                         Spacer().frame(width: 62)
                         xAxisLabels(for: buckets)
                     }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
             }
         }
     }
@@ -1581,54 +1647,47 @@ private struct KeyBreakdownCard: View {
         let rows = 5
         let items = Array(topKeys.prefix(cols * rows))
 
-        VStack(alignment: .leading, spacing: 6) {
-            LinearSectionHeader(
-                title: "Key Breakdown",
-                subtitle: "Top 15 most pressed keys"
-            )
-
-            LinearCard {
-                if items.isEmpty {
-                    Text("Most used keys appear here as you type.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                } else {
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(0..<cols, id: \.self) { colIdx in
-                            if colIdx > 0 {
-                                Rectangle()
-                                    .fill(LinearUI.hairline(scheme))
-                                    .frame(width: 1)
-                                    .padding(.vertical, 8)
-                            }
-                            VStack(spacing: 0) {
-                                ForEach(0..<rows, id: \.self) { rowIdx in
-                                    let idx = colIdx * rows + rowIdx
-                                    if idx < items.count {
-                                        let item = items[idx]
-                                        HStack(spacing: 5) {
-                                            LinearKbd(label: item.label)
-                                            Spacer(minLength: 2)
-                                            Text(formattedInt(item.count))
-                                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                                .monospacedDigit()
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        .padding(.horizontal, 9)
-                                        .frame(height: 28)
-                                    } else {
-                                        Spacer().frame(height: 28)
+        LinearCard(fillHeight: true) {
+            if items.isEmpty {
+                Text("Most used keys appear here as you type.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<cols, id: \.self) { colIdx in
+                        if colIdx > 0 {
+                            Rectangle()
+                                .fill(LinearUI.hairline(scheme))
+                                .frame(width: 1)
+                                .padding(.vertical, 8)
+                        }
+                        VStack(spacing: 0) {
+                            ForEach(0..<rows, id: \.self) { rowIdx in
+                                let idx = colIdx * rows + rowIdx
+                                if idx < items.count {
+                                    let item = items[idx]
+                                    HStack(spacing: 5) {
+                                        LinearKbd(label: item.label)
+                                        Spacer(minLength: 2)
+                                        Text(formattedInt(item.count))
+                                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
                                     }
+                                    .padding(.horizontal, 9)
+                                    .frame(height: 28)
+                                } else {
+                                    Spacer().frame(height: 28)
                                 }
                             }
-                            .frame(maxWidth: .infinity)
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.vertical, 4)
                 }
+                .padding(.vertical, 4)
             }
         }
     }
@@ -1639,14 +1698,8 @@ private struct ShortcutsAndProfileCard: View {
     let ks: KeyStatsAggregateSnapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            LinearSectionHeader(
-                title: "Shortcuts & Input Balance",
-                subtitle: "Top key chords, L/R hand ratio & click mix"
-            )
-
-            LinearCard {
-                VStack(alignment: .leading, spacing: 9) {
+        LinearCard(fillHeight: true) {
+            VStack(alignment: .leading, spacing: 9) {
                     if ks.topShortcuts.isEmpty {
                         Text("Keyboard shortcuts (⌘C, ⌘V, ⌘W…) appear automatically.")
                             .font(.system(size: 11))
@@ -1727,13 +1780,13 @@ private struct ShortcutsAndProfileCard: View {
                         }
                     }
                     .font(.system(size: 10, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
             }
         }
-    }
 }
 
 // MARK: - Top Keys Share Donut & Lifetime Insights Cards
@@ -1769,14 +1822,8 @@ private struct TopKeysDonutCard: View {
     var body: some View {
         let slices = buildSlices()
 
-        return VStack(alignment: .leading, spacing: 6) {
-            LinearSectionHeader(
-                title: "Key Share Distribution",
-                subtitle: "Top 7 keys share of total strokes"
-            )
-
-            LinearCard {
-                if slices.isEmpty {
+        return LinearCard(fillHeight: true) {
+            if slices.isEmpty {
                     Text("Key share distribution populates as you type.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
@@ -1880,7 +1927,6 @@ private struct TopKeysDonutCard: View {
                     .padding(.vertical, 10)
                 }
             }
-        }
     }
 
     private func buildSlices() -> [Slice] {
@@ -1925,99 +1971,79 @@ private struct TopKeysDonutCard: View {
 private struct LifetimeInsightsCard: View {
     @Environment(\.colorScheme) private var scheme
     let ks: KeyStatsAggregateSnapshot
-    let mouseCalibrationFactor: Double
-    var onCalibrateMouse: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                LinearSectionHeader(
-                    title: "Activity Insights",
-                    subtitle: "Peaks, style & physical distance benchmarks"
+        LinearCard(fillHeight: true) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
+                insightCell(
+                    icon: "sparkles",
+                    accent: LinearUI.accent,
+                    title: "Productivity Peak",
+                    value: ks.peakWeekdayName ?? "—",
+                    help: "Day of the week with highest average keys + clicks"
                 )
-                Spacer()
-                if let onCalibrateMouse {
-                    LinearActionButton(title: String(format: "Mouse %.2f×", mouseCalibrationFactor), icon: "ruler") {
-                        onCalibrateMouse()
-                    }
-                    .help("Calibrate 10 cm mouse travel factor")
-                }
+                insightCell(
+                    icon: "flame.fill",
+                    accent: LinearUI.warning,
+                    title: "Peak Day",
+                    value: ks.maxDailyKeys > 0
+                        ? "\(formattedInt(ks.maxDailyKeys)) (\(ks.peakDayDateKey?.suffix(5) ?? ""))"
+                        : "—",
+                    help: "Single highest keystroke day in this range"
+                )
+                insightCell(
+                    icon: "figure.run",
+                    accent: LinearUI.blue,
+                    title: "Mouse Marathons",
+                    value: String(format: "%.2f", ks.marathonsEquivalent),
+                    help: "Equivalent to 42.195 km marathons"
+                )
+                insightCell(
+                    icon: "mountain.2.fill",
+                    accent: LinearUI.positive,
+                    title: "Scroll Everests",
+                    value: String(format: "%.2f", ks.everestsEquivalent),
+                    help: "Equivalent to 8,848.86 m Everest ascents"
+                )
+                insightCell(
+                    icon: "hand.tap.fill",
+                    accent: Color(red: 0.08, green: 0.62, blue: 0.66),
+                    title: "Input Style",
+                    value: "\(ks.inputStyleLabel) (\(String(format: "%.1f", ks.keyToClickRatio)):1)",
+                    help: "Keys-to-clicks ratio across selected period"
+                )
+                insightCell(
+                    icon: "delete.left.fill",
+                    accent: Color(red: 0.86, green: 0.24, blue: 0.46),
+                    title: "Correction Rate",
+                    value: String(format: "%.1f%%", ks.correctionRatePercent),
+                    help: "Share of Delete/Backspace keys across keystrokes"
+                )
             }
-
-            LinearCard {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    insightCell(
-                        icon: "sparkles",
-                        accent: LinearUI.accent,
-                        title: "Productivity Peak",
-                        value: ks.peakWeekdayName ?? "—",
-                        help: "Day of the week with highest average keys + clicks"
-                    )
-                    insightCell(
-                        icon: "flame.fill",
-                        accent: LinearUI.warning,
-                        title: "Peak Day",
-                        value: ks.maxDailyKeys > 0
-                            ? "\(formattedInt(ks.maxDailyKeys)) (\(ks.peakDayDateKey?.suffix(5) ?? ""))"
-                            : "—",
-                        help: "Single highest keystroke day in this range"
-                    )
-                    insightCell(
-                        icon: "figure.run",
-                        accent: LinearUI.blue,
-                        title: "Mouse Marathons",
-                        value: String(format: "%.2f", ks.marathonsEquivalent),
-                        help: "Equivalent to 42.195 km marathons"
-                    )
-                    insightCell(
-                        icon: "mountain.2.fill",
-                        accent: LinearUI.positive,
-                        title: "Scroll Everests",
-                        value: String(format: "%.2f", ks.everestsEquivalent),
-                        help: "Equivalent to 8,848.86 m Everest ascents"
-                    )
-                    insightCell(
-                        icon: "hand.tap.fill",
-                        accent: Color(red: 0.08, green: 0.62, blue: 0.66),
-                        title: "Input Style",
-                        value: "\(ks.inputStyleLabel) (\(String(format: "%.1f", ks.keyToClickRatio)):1)",
-                        help: "Keys-to-clicks ratio across selected period"
-                    )
-                    insightCell(
-                        icon: "delete.left.fill",
-                        accent: Color(red: 0.86, green: 0.24, blue: 0.46),
-                        title: "Correction Rate",
-                        value: String(format: "%.1f%%", ks.correctionRatePercent),
-                        help: "Share of Delete/Backspace keys across keystrokes"
-                    )
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
         }
     }
 
     private func insightCell(icon: String, accent: Color, title: String, value: String, help: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(accent)
-                .frame(width: 22, height: 22)
-                .background(accent.opacity(scheme == .dark ? 0.18 : 0.11), in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(accent)
                 Text(title)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text(value)
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
-            Spacer(minLength: 0)
+            Text(value)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .help(help)
     }
 }
@@ -2067,9 +2093,11 @@ private struct ActivityCalendarCard: View {
                 Spacer()
                 if let hovered = hoveredDay {
                     Text(dayReadout(hovered))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(theme.color)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 if hasData {
                     LinearIconButton(

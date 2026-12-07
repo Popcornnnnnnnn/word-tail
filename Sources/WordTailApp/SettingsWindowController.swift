@@ -6,14 +6,38 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var vm: SettingsViewModel
 
+    private var showSidebar: Bool {
+        vm.isStaticShowcase || !vm.isSidebarCollapsed
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle()
-                .fill(LinearUI.hairline(scheme))
-                .frame(width: 1)
-            detailPane
+        ZStack {
+            HStack(spacing: 0) {
+                if showSidebar {
+                    sidebar
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    Rectangle()
+                        .fill(LinearUI.hairline(scheme))
+                        .frame(width: 1)
+                }
+
+                VStack(spacing: 0) {
+                    workstationChromeBar
+                    Rectangle()
+                        .fill(LinearUI.hairline(scheme))
+                        .frame(height: 1)
+                    detailPane
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .animation(.easeOut(duration: 0.16), value: showSidebar)
+
+            if vm.isCommandPalettePresented && !vm.isStaticShowcase {
+                CommandPaletteOverlay(vm: vm)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.12), value: vm.isCommandPalettePresented)
         .frame(
             minWidth: vm.isStaticShowcase ? 940 : 780,
             idealWidth: 940,
@@ -28,53 +52,117 @@ struct SettingsView: View {
         }
     }
 
+    private var workstationChromeBar: some View {
+        HStack(spacing: 8) {
+            LinearIconButton(
+                symbol: "sidebar.leading",
+                helpText: showSidebar ? "Fold Sidebar (⌃⌘S or ⌘\\)" : "Unfold Sidebar (⌃⌘S or ⌘\\)"
+            ) {
+                vm.toggleSidebar()
+            }
+
+            HStack(spacing: 6) {
+                Text("wordtail")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Text("/")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                Text(vm.selectedSection.slug)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+
+                if !showSidebar {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(vm.isTrusted ? (vm.isEnabled ? LinearUI.positive : Color.secondary) : LinearUI.warning)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(!vm.isTrusted ? "needs-access" : (vm.isEnabled ? "active" : "paused"))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .stroke(LinearUI.hairline(scheme), lineWidth: 1)
+                    )
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                guard !vm.isStaticShowcase else { return }
+                vm.isCommandPalettePresented = true
+            } label: {
+                HStack(spacing: 6) {
+                    Text(">")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(LinearUI.accent)
+                    Text("Commands")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    LinearKbd(label: "⌘K")
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous)
+                        .stroke(LinearUI.hairline(scheme), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Open Command Palette (⌘K)")
+        }
+        .padding(.leading, showSidebar ? 12 : 76)
+        .padding(.trailing, 14)
+        .frame(height: 34)
+        .background(LinearUI.chromeBg(scheme))
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Spacer().frame(height: 38)
+            Spacer().frame(height: 34)
 
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
-                    .frame(width: 26, height: 26)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("WordTail")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     HStack(spacing: 4) {
                         Circle()
                             .fill(vm.isTrusted ? (vm.isEnabled ? LinearUI.positive : Color.secondary) : LinearUI.warning)
                             .frame(width: 5.5, height: 5.5)
                         Text(!vm.isTrusted ? "Needs Access" : (vm.isEnabled ? "Active" : "Paused"))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 18)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 14)
 
-            VStack(spacing: 3) {
+            VStack(spacing: 2) {
                 ForEach(SettingsSection.allCases) { section in
                     SidebarRow(
                         title: section.rawValue,
                         symbol: section.symbol,
-                        isSelected: vm.selectedSection == section
+                        isSelected: vm.selectedSection == section,
+                        shortcutHint: section.shortcutLabel
                     ) {
-                        if section == .preferences {
-                            vm.refreshVisualAlignmentStatus()
-                        } else if section == .insights {
-                            vm.refreshInsights()
-                        } else if section == .keyStats || section == .appStats {
-                            vm.refreshKeyStats()
-                        } else if section == .pro {
-                            vm.refreshProUI()
-                        }
-                        vm.selectedSection = section
+                        vm.selectSection(section)
                     }
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
 
             Spacer()
 
@@ -123,15 +211,15 @@ struct SettingsView: View {
 
             HStack {
                 Text("Enabled")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
                 LinearSwitch(isOn: $vm.isEnabled)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
-        .frame(width: 172)
+        .frame(width: 176)
         .background(LinearUI.sidebarBg(scheme))
     }
 
@@ -192,9 +280,9 @@ struct SettingsView: View {
                 )
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 26)
-        .padding(.bottom, vm.selectedSection == .appStats ? 12 : 24)
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, vm.selectedSection == .appStats ? 10 : 20)
 
         if vm.isStaticShowcase {
             Color.clear
@@ -219,6 +307,7 @@ struct SettingsView: View {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private var viewModel: SettingsViewModel!
+    private var keyMonitor: Any?
 
     init(
         engine: TypingEngine,
@@ -259,6 +348,72 @@ final class SettingsWindowController: NSWindowController {
                 self?.viewModel.refreshUpdateAndSyncStatus()
             }
         }
+        installKeyboardShortcuts()
+    }
+
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+    }
+
+    private func installKeyboardShortcuts() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let keyCode = event.keyCode
+            let consumed = MainActor.assumeIsolated {
+                guard let window = self.window, window.isKeyWindow else { return false }
+                return self.handleKeyDown(flags: flags, chars: chars, keyCode: keyCode, in: window)
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func handleKeyDown(flags: NSEvent.ModifierFlags, chars: String, keyCode: UInt16, in window: NSWindow) -> Bool {
+        // ⌘K: Toggle Command Palette
+        if flags == .command && chars == "k" {
+            viewModel.isCommandPalettePresented.toggle()
+            return true
+        }
+
+        // ⌃⌘S or ⌘\: Fold / Unfold Sidebar
+        if (flags == [.command, .control] && chars == "s") || (flags == .command && chars == "\\") {
+            viewModel.toggleSidebar()
+            return true
+        }
+
+        // ⌘1...⌘6: Jump directly to settings sections
+        if flags == .command, let digit = Int(chars), digit >= 1, digit <= SettingsSection.allCases.count {
+            viewModel.isCommandPalettePresented = false
+            viewModel.selectSection(SettingsSection.allCases[digit - 1])
+            return true
+        }
+
+        // Escape dismisses command palette
+        if keyCode == 53 && viewModel.isCommandPalettePresented {
+            viewModel.isCommandPalettePresented = false
+            return true
+        }
+
+        // Bare [ and ] step KeyStats day when not typing in a text field
+        if flags.isEmpty,
+           !viewModel.isCommandPalettePresented,
+           viewModel.selectedSection == .keyStats,
+           viewModel.keyStatsRange == .today,
+           !(window.firstResponder is NSTextView) {
+            if chars == "[" {
+                if viewModel.canStepStatsDateBackward { viewModel.stepStatsDate(byDays: -1) }
+                return true
+            }
+            if chars == "]" {
+                if viewModel.canStepStatsDateForward { viewModel.stepStatsDate(byDays: 1) }
+                return true
+            }
+        }
+
+        return false
     }
 
     @available(*, unavailable)

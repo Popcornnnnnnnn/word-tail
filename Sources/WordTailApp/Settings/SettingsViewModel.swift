@@ -23,9 +23,35 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .pro: return "sparkles"
         }
     }
+
+    var shortcutNumber: Int {
+        switch self {
+        case .keyStats: return 1
+        case .appStats: return 2
+        case .insights: return 3
+        case .dictionary: return 4
+        case .preferences: return 5
+        case .pro: return 6
+        }
+    }
+
+    var shortcutLabel: String { "⌘\(shortcutNumber)" }
+
+    var slug: String {
+        switch self {
+        case .keyStats: return "keystats"
+        case .appStats: return "app-stats"
+        case .insights: return "insights"
+        case .dictionary: return "dictionary"
+        case .preferences: return "preferences"
+        case .pro: return "studio"
+        }
+    }
 }
 
 final class SettingsViewModel: ObservableObject {
+    static let sidebarCollapsedDefaultsKey = "WordTailSidebarCollapsed"
+
     private let engine: TypingEngine?
     private let historyStore: UserHistoryStore?
     private let habitTracker: TypingHabitTracker?
@@ -35,6 +61,13 @@ final class SettingsViewModel: ObservableObject {
     private var appDisplayNameCache: [String: String] = [:]
 
     @Published var selectedSection: SettingsSection = .keyStats
+    @Published var isSidebarCollapsed: Bool {
+        didSet {
+            guard !isRefreshing, !isStaticShowcase else { return }
+            UserDefaults.standard.set(isSidebarCollapsed, forKey: Self.sidebarCollapsedDefaultsKey)
+        }
+    }
+    @Published var isCommandPalettePresented: Bool = false
 
     @Published var isEnabled: Bool {
         didSet {
@@ -368,6 +401,7 @@ final class SettingsViewModel: ObservableObject {
         self.autoUpdater = autoUpdater
         self.onStateChange = onStateChange
         self.isStaticShowcase = false
+        self.isSidebarCollapsed = UserDefaults.standard.bool(forKey: Self.sidebarCollapsedDefaultsKey)
         self.isEnabled = engine.isEnabled
         self.hasScreenCapturePermission = engine.visualCalibrator.hasScreenCapturePermission
         self.ghostOpacity = Double(engine.ghostOpacity)
@@ -434,6 +468,7 @@ final class SettingsViewModel: ObservableObject {
         self.onStateChange = {}
         self.isStaticShowcase = true
         self.selectedSection = showcaseSection
+        self.isSidebarCollapsed = false
         self.isEnabled = true
         self.isTrusted = true
         self.hasScreenCapturePermission = true
@@ -481,6 +516,26 @@ final class SettingsViewModel: ObservableObject {
             bilingualSpacing: true,
             wrappedSummary: TypingReportExporter.summarize(keyStats: keyStats, insights: insights)
         )
+    }
+
+    func selectSection(_ section: SettingsSection) {
+        if section == .preferences {
+            refreshVisualAlignmentStatus()
+        } else if section == .insights {
+            refreshInsights()
+        } else if section == .keyStats || section == .appStats {
+            refreshKeyStats()
+        } else if section == .pro {
+            refreshProUI()
+        }
+        selectedSection = section
+    }
+
+    func toggleSidebar() {
+        guard !isStaticShowcase else { return }
+        withAnimation(.easeOut(duration: 0.16)) {
+            isSidebarCollapsed.toggle()
+        }
     }
 
     func refresh(currentApp: (name: String, bundleID: String)?) {

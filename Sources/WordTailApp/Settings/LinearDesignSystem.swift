@@ -2,68 +2,119 @@ import AppKit
 import SwiftUI
 
 enum LinearUI {
-    static let accent = Color(red: 0.37, green: 0.42, blue: 0.89) // Linear Indigo (#5E6AD2)
+    static let accent = Color(red: 0.37, green: 0.42, blue: 0.89) // Indigo accent (#5E6AD2)
     static let blue = Color(red: 0.25, green: 0.48, blue: 0.90)
     static let positive = Color(red: 0.17, green: 0.65, blue: 0.42)
     static let warning = Color(red: 0.86, green: 0.50, blue: 0.17)
 
+    static let cardRadius: CGFloat = 5
+    static let controlRadius: CGFloat = 4
+
     static func windowBg(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.067, green: 0.071, blue: 0.086)
-            : Color(red: 0.976, green: 0.976, blue: 0.982)
+            ? Color(red: 0.051, green: 0.059, blue: 0.071)
+            : Color(red: 0.961, green: 0.965, blue: 0.973)
     }
 
     static func sidebarBg(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.055, green: 0.059, blue: 0.071)
-            : Color(red: 0.953, green: 0.955, blue: 0.965)
+            ? Color(red: 0.039, green: 0.045, blue: 0.055)
+            : Color(red: 0.929, green: 0.935, blue: 0.949)
+    }
+
+    static func chromeBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.059, green: 0.067, blue: 0.082)
+            : Color(red: 0.945, green: 0.951, blue: 0.961)
     }
 
     static func cardBg(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.094, green: 0.098, blue: 0.118)
+            ? Color(red: 0.075, green: 0.084, blue: 0.102)
             : Color.white
     }
 
     static func subtleFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color.white.opacity(0.055)
-            : Color.black.opacity(0.04)
+            : Color.black.opacity(0.042)
     }
 
     static func hoverFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.085)
-            : Color.black.opacity(0.065)
+            ? Color.white.opacity(0.09)
+            : Color.black.opacity(0.07)
     }
 
     static func hairline(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.08)
-            : Color.black.opacity(0.075)
+            ? Color.white.opacity(0.10)
+            : Color.black.opacity(0.095)
     }
 
     static func controlBorder(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.12)
-            : Color.black.opacity(0.11)
+            ? Color.white.opacity(0.15)
+            : Color.black.opacity(0.14)
     }
 }
 
 struct LinearCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
+    var fillHeight: Bool = false
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(spacing: 0) {
             content
         }
-        .background(LinearUI.cardBg(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
+        .background(LinearUI.cardBg(scheme), in: RoundedRectangle(cornerRadius: LinearUI.cardRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: LinearUI.cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: LinearUI.cardRadius, style: .continuous)
                 .stroke(LinearUI.hairline(scheme), lineWidth: 1)
         )
-        .shadow(color: scheme == .dark ? .clear : .black.opacity(0.025), radius: 1, x: 0, y: 0.5)
+    }
+}
+
+/// Subgrid-style paired panel container that locks both header rows and equal-height card bodies across two columns.
+struct SubgridCardPair<LeftHeader: View, RightHeader: View, LeftCard: View, RightCard: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let leftHeader: () -> LeftHeader
+    @ViewBuilder let rightHeader: () -> RightHeader
+    @ViewBuilder let leftCard: () -> LeftCard
+    @ViewBuilder let rightCard: () -> RightCard
+
+    init(
+        spacing: CGFloat = 12,
+        @ViewBuilder leftHeader: @escaping () -> LeftHeader,
+        @ViewBuilder rightHeader: @escaping () -> RightHeader,
+        @ViewBuilder leftCard: @escaping () -> LeftCard,
+        @ViewBuilder rightCard: @escaping () -> RightCard
+    ) {
+        self.spacing = spacing
+        self.leftHeader = leftHeader
+        self.rightHeader = rightHeader
+        self.leftCard = leftCard
+        self.rightCard = rightCard
+    }
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: spacing, verticalSpacing: 6) {
+            GridRow(alignment: .bottom) {
+                leftHeader()
+                    .frame(maxWidth: .infinity, alignment: .bottomLeading)
+                rightHeader()
+                    .frame(maxWidth: .infinity, alignment: .bottomLeading)
+            }
+            GridRow(alignment: .top) {
+                leftCard()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                rightCard()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
     }
 }
 
@@ -72,14 +123,17 @@ struct LinearSectionHeader: View {
     var subtitle: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1.5) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.88))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.9))
+                .lineLimit(1)
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
     }
@@ -91,15 +145,16 @@ struct LinearKbd: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .monospacedDigit()
             .lineLimit(1)
             .fixedSize()
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                     .stroke(LinearUI.controlBorder(scheme), lineWidth: 1)
             )
     }
@@ -236,15 +291,14 @@ struct LinearActionButton: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
             }
-            .foregroundStyle(.primary.opacity(0.85))
-            .padding(.horizontal, 9)
-            .frame(height: 25)
-            .background(hovered ? LinearUI.hoverFill(scheme) : LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .foregroundStyle(.primary.opacity(0.88))
+            .padding(.horizontal, 8)
+            .frame(height: 23)
+            .background(hovered ? LinearUI.hoverFill(scheme) : LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous)
                     .stroke(LinearUI.controlBorder(scheme), lineWidth: 1)
             )
-            .shadow(color: scheme == .dark ? .clear : .black.opacity(0.025), radius: 1, x: 0, y: 0.5)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -341,33 +395,36 @@ struct LinearSegmentedChoices<T: Hashable>: View {
             ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
                 let active = (selection == opt.value)
                 Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
+                    withAnimation(.easeOut(duration: 0.12)) {
                         selection = opt.value
                     }
                 } label: {
                     Text(opt.label)
-                        .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                        .font(.system(size: 11, weight: active ? .semibold : .regular))
                         .lineLimit(1)
                         .fixedSize()
                         .foregroundStyle(active ? .primary : .secondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 22)
+                        .padding(.horizontal, 8.5)
+                        .frame(height: 20)
                         .background(
                             active
                                 ? (scheme == .dark ? Color.white.opacity(0.14) : Color.white)
                                 : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                         )
-                        .shadow(color: active ? .black.opacity(scheme == .dark ? 0 : 0.06) : .clear, radius: 1, x: 0, y: 0.5)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .stroke(active ? LinearUI.controlBorder(scheme) : Color.clear, lineWidth: 1)
+                        )
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(2)
         .fixedSize()
-        .background(LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(LinearUI.subtleFill(scheme), in: RoundedRectangle(cornerRadius: LinearUI.controlRadius + 1, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: LinearUI.controlRadius + 1, style: .continuous)
                 .stroke(LinearUI.hairline(scheme), lineWidth: 1)
         )
     }
@@ -385,8 +442,8 @@ struct LinearIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(hovered ? .primary : .secondary)
-                .frame(width: 24, height: 24)
-                .background(hovered ? LinearUI.hoverFill(scheme) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .frame(width: 23, height: 23)
+                .background(hovered ? LinearUI.hoverFill(scheme) : .clear, in: RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -403,24 +460,22 @@ struct LinearMetricTile: View {
     var accentColor: Color = LinearUI.accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(accentColor)
-                        .frame(width: 20, height: 20)
-                        .background(accentColor.opacity(scheme == .dark ? 0.16 : 0.11), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 Text(label)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .tracking(0.45)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
             Text(value)
-                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .font(.system(size: 18, weight: .semibold, design: .monospaced))
                 .tracking(-0.3)
                 .monospacedDigit()
                 .foregroundStyle(.primary)
@@ -428,21 +483,20 @@ struct LinearMetricTile: View {
                 .minimumScaleFactor(0.72)
 
             Text(subtitle)
-                .font(.system(size: 10.5))
+                .font(.system(size: 10, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(LinearUI.cardBg(scheme), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8.5)
+        .background(LinearUI.cardBg(scheme), in: RoundedRectangle(cornerRadius: LinearUI.cardRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: LinearUI.cardRadius, style: .continuous)
                 .stroke(LinearUI.hairline(scheme), lineWidth: 1)
         )
-        .shadow(color: scheme == .dark ? .clear : .black.opacity(0.025), radius: 1, x: 0, y: 0.5)
     }
 }
 
@@ -451,6 +505,7 @@ struct SidebarRow: View {
     let title: String
     let symbol: String
     let isSelected: Bool
+    var shortcutHint: String? = nil
     let action: () -> Void
     @State private var hovered = false
 
@@ -463,28 +518,37 @@ struct SidebarRow: View {
         }()
 
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(isSelected ? LinearUI.accent : Color.clear)
+                    .frame(width: 2, height: 14)
+
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? LinearUI.accent : .secondary)
-                    .frame(width: 16)
+                    .frame(width: 15)
+
                 Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? .primary : .secondary)
-                Spacer()
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if let shortcutHint {
+                    Text(shortcutHint)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(isSelected ? .secondary : .tertiary)
+                        .opacity((hovered || isSelected) ? 0.95 : 0.6)
+                }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(fillColor, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(.leading, 5)
+            .padding(.trailing, 8)
+            .frame(height: 26)
+            .background(fillColor, in: RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: LinearUI.controlRadius, style: .continuous)
                     .stroke(isSelected ? LinearUI.hairline(scheme) : Color.clear, lineWidth: 1)
-            )
-            .shadow(
-                color: (isSelected && scheme == .light) ? .black.opacity(0.035) : .clear,
-                radius: 1,
-                x: 0,
-                y: 0.5
             )
             .contentShape(Rectangle())
         }

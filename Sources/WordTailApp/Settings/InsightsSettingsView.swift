@@ -97,14 +97,22 @@ struct InsightsSettingsView: View {
                 }
             }
 
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 7) {
+            SubgridCardPair(
+                spacing: 10,
+                leftHeader: {
                     LinearSectionHeader(
                         title: "Personal Typo Traps",
                         subtitle: "Backspace-corrected words (auto-boosted)"
                     )
-
-                    LinearCard {
+                },
+                rightHeader: {
+                    LinearSectionHeader(
+                        title: "Word Pairs & Prose Crutches",
+                        subtitle: "Learned 2-word habits & filler frequency"
+                    )
+                },
+                leftCard: {
+                    LinearCard(fillHeight: true) {
                         if vm.insights.typoTraps.isEmpty {
                             Text("Words you repeatedly mistype and backspace will appear here—and get boosted automatically.")
                                 .font(.system(size: 11.5))
@@ -135,6 +143,7 @@ struct InsightsSettingsView: View {
                                     Spacer()
                                     Text("\(trap.count)×")
                                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 12)
@@ -142,16 +151,9 @@ struct InsightsSettingsView: View {
                             }
                         }
                     }
-                }
-                .frame(maxWidth: .infinity)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    LinearSectionHeader(
-                        title: "Word Pairs & Prose Crutches",
-                        subtitle: "Learned 2-word habits & filler frequency"
-                    )
-
-                    LinearCard {
+                },
+                rightCard: {
+                    LinearCard(fillHeight: true) {
                         if vm.learnedBigrams.isEmpty && vm.insights.fillerHabits.isEmpty {
                             Text("Common 2-word collocations (e.g. pull → request) and filler words build as you write.")
                                 .font(.system(size: 11.5))
@@ -180,6 +182,7 @@ struct InsightsSettingsView: View {
                                     Spacer()
                                     Text("\(pair.count)×")
                                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 12)
@@ -202,6 +205,7 @@ struct InsightsSettingsView: View {
                                     Spacer()
                                     Text("\(filler.count)×")
                                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 12)
@@ -210,8 +214,7 @@ struct InsightsSettingsView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
-            }
+            )
         }
     }
 
