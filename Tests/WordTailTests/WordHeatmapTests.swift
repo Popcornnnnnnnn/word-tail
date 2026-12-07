@@ -340,4 +340,31 @@ final class WordHeatmapTests: XCTestCase {
         XCTAssertLessThan(cap, 10_000)
         XCTAssertGreaterThanOrEqual(cap, 5000)
     }
+
+    func testKeyStatsAnomalyFilterHandlesIntMaxOverflowAndNegativeImportedCountersSafely() {
+        var extreme = DailyKeyStatsRecord(dateKey: "2026-05-19")
+        extreme.keyPresses = Int.max
+        extreme.leftClicks = 60_000
+        extreme.mouseDistancePx = .nan
+        extreme.scrollDistancePx = -.infinity
+
+        let baseline = KeyStatsAnomalyBaseline(days: [extreme])
+        let sanitizedExtreme = KeyStatsAnomalyFilter.sanitizeDay(extreme, baseline: baseline)
+        XCTAssertEqual(sanitizedExtreme.record.keyPresses, 0)
+        XCTAssertEqual(sanitizedExtreme.filteredAbnormalKeys, Int.max)
+        XCTAssertEqual(sanitizedExtreme.record.mouseDistancePx, 0)
+        XCTAssertEqual(sanitizedExtreme.record.scrollDistancePx, 0)
+        XCTAssertTrue(sanitizedExtreme.hadDistanceAnomaly)
+
+        var negative = DailyKeyStatsRecord(dateKey: "2026-05-20")
+        negative.keyPresses = -500
+        negative.leftClicks = -100
+        negative.rightClicks = 25
+        negative.hourlyKeys[0] = -40
+        let sanitizedNegative = KeyStatsAnomalyFilter.sanitizeDay(negative, baseline: KeyStatsAnomalyBaseline(days: []))
+        XCTAssertEqual(sanitizedNegative.record.keyPresses, 0)
+        XCTAssertEqual(sanitizedNegative.record.leftClicks, 0)
+        XCTAssertEqual(sanitizedNegative.record.rightClicks, 25)
+        XCTAssertEqual(sanitizedNegative.record.hourlyKeys[0], 0)
+    }
 }

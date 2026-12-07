@@ -595,6 +595,7 @@ public final class KeyStatsStore {
     private var calibrationRawPx: Double = 0
     private var isDirty: Bool = false
     private var lastDiskFlushTime: TimeInterval = 0
+    private var anomalyBaselineCache: [StatsDeviceScope: (localDayCount: Int, baseline: KeyStatsAnomalyBaseline)] = [:]
 
     public var mouseCalibrationFactor: Double = 1.0
 
@@ -884,7 +885,20 @@ public final class KeyStatsStore {
         queue.sync {
             remoteDaysByDevice = shards
             claimedRemoteLegacyDeviceIDs = claimedLegacyDeviceIDs
+            anomalyBaselineCache.removeAll()
         }
+    }
+
+    private func anomalyBaselineLocked(for scope: StatsDeviceScope) -> KeyStatsAnomalyBaseline {
+        if let cached = anomalyBaselineCache[scope], cached.localDayCount == days.count {
+            return cached.baseline
+        }
+        let allKeys = allKnownDayKeysLocked(scope: scope)
+        let recentKeys = allKeys.count > 365 ? Array(allKeys.sorted().suffix(365)) : Array(allKeys)
+        let sampleDays = recentKeys.compactMap { mergedDayLocked(forKey: $0, scope: scope) }
+        let baseline = KeyStatsAnomalyBaseline(days: sampleDays)
+        anomalyBaselineCache[scope] = (days.count, baseline)
+        return baseline
     }
 
     private func activeImportedPeerDevicesLocked() -> [String: [String: DailyKeyStatsRecord]] {
@@ -1004,6 +1018,7 @@ public final class KeyStatsStore {
         let (todayKey, _) = Self.dayKeyAndHour(for: nowDate)
         queue.sync {
             days.removeValue(forKey: todayKey)
+            anomalyBaselineCache.removeAll()
             recentKeyTimestamps.removeAll()
             recentClickTimestamps.removeAll()
             recentActionTimestamps.removeAll()
@@ -1043,9 +1058,8 @@ public final class KeyStatsStore {
             var buckets: [HourlyTrendBucket] = []
             buckets.reserveCapacity(24)
 
-            let allScopeDays = allKnownDayKeysLocked(scope: .allDevices).compactMap { mergedDayLocked(forKey: $0, scope: .allDevices) }
-            let syncedBaseline = KeyStatsAnomalyBaseline(days: allScopeDays)
-            let localBaseline = KeyStatsAnomalyBaseline(days: Array(days.values))
+            let syncedBaseline = anomalyBaselineLocked(for: .allDevices)
+            let localBaseline = anomalyBaselineLocked(for: .thisMac)
 
             if recent24Hours {
                 let comps = cal.dateComponents([.year, .month, .day, .hour], from: nowDate)
@@ -1221,23 +1235,22 @@ public final class KeyStatsStore {
         var hourlyClicks = Array(repeating: 0, count: 24)
         var mergedApps: [String: AppActivityRecord] = [:]
 
-        let allKnownKeys = allKnownDayKeysLocked(scope: deviceScope)
-        var rawDaysByKey: [String: DailyKeyStatsRecord] = [:]
-        rawDaysByKey.reserveCapacity(allKnownKeys.count)
-        for key in allKnownKeys {
-            if let rec = mergedDayLocked(forKey: key, scope: deviceScope) {
-                rawDaysByKey[key] = rec
-            }
-        }
-        let anomalyBaseline = KeyStatsAnomalyBaseline(days: Array(rawDaysByKey.values))
+        let anomalyBaseline = anomalyBaselineLocked(for: deviceScope)
         var sanitizedByKey: [String: SanitizedDailyKeyStats] = [:]
-        sanitizedByKey.reserveCapacity(rawDaysByKey.count)
-        for (key, rec) in rawDaysByKey {
-            sanitizedByKey[key] = KeyStatsAnomalyFilter.sanitizeDay(rec, baseline: anomalyBaseline)
+        func sanitizedDay(for key: String) -> SanitizedDailyKeyStats? {
+            if let cached = sanitizedByKey[key] {
+                return cached
+            }
+            guard let raw = mergedDayLocked(forKey: key, scope: deviceScope) else {
+                return nil
+            }
+            let clean = KeyStatsAnomalyFilter.sanitizeDay(raw, baseline: anomalyBaseline)
+            sanitizedByKey[key] = clean
+            return clean
         }
 
         for key in includedKeys {
-            guard let sanitized = sanitizedByKey[key] else { continue }
+            guard let sanitized = sanitizedDay(for: key) else { continue }
             let day = sanitized.record
             if day.keyPresses > 0 || day.totalClicks > 0 {
                 activeDays += 1
@@ -1348,9 +1361,9 @@ public final class KeyStatsStore {
                 )
             }
 
-        let allScopeKeys = allKnownKeys
+        let allScopeKeys = allKnownDayKeysLocked(scope: deviceScope)
             .filter {
-                guard let d = sanitizedByKey[$0]?.record else { return false }
+                guard let d = sanitizedDay(for: $0)?.record else { return false }
                 return d.keyPresses > 0 || d.totalClicks > 0
             }
             .sorted()
@@ -1385,7 +1398,7 @@ public final class KeyStatsStore {
             }
         }
         let dailyTrendPoints = trendKeys.map { k in
-            let rec = sanitizedByKey[k]?.record
+            let rec = sanitizedDay(for: k)?.record
             return DailyActivityPoint(
                 dateKey: k,
                 keyPresses: rec?.keyPresses ?? 0,
@@ -1404,7 +1417,7 @@ public final class KeyStatsStore {
         for offset in stride(from: calendarStartOffset, through: 0, by: 1) {
             if let d = cal.date(byAdding: .day, value: offset, to: startOfToday) {
                 let (k, _) = Self.dayKeyAndHour(for: d)
-                let sanitized = sanitizedByKey[k]
+                let sanitized = sanitizedDay(for: k)
                 let rec = sanitized?.record
                 if sanitized?.hadAnyAnomaly == true {
                     filteredAnomalyDayCount += 1
@@ -1636,6 +1649,7 @@ public final class KeyStatsStore {
                 }
             }
 
+            anomalyBaselineCache.removeAll()
             flushSynchronouslyLocked()
 
             let allKeys = allKnownDayKeysLocked(scope: .allDevices)
@@ -1701,6 +1715,7 @@ public final class KeyStatsStore {
                 if legacyKeyStatsDeviceID == nil {
                     legacyKeyStatsDeviceID = native.legacyKeyStatsDeviceID
                 }
+                anomalyBaselineCache.removeAll()
                 flushSynchronouslyLocked()
                 return native.days.count
             }
@@ -1729,6 +1744,7 @@ public final class KeyStatsStore {
                     for (k, incoming) in importedMap {
                         days[k] = merge ? Self.reconcileSameDeviceDay(existing: days[k], incoming: incoming) : incoming
                     }
+                    anomalyBaselineCache.removeAll()
                     flushSynchronouslyLocked()
                     return importedMap.count
                 }
@@ -1754,6 +1770,7 @@ public final class KeyStatsStore {
         queue.sync {
             days.removeAll()
             importedPeerDaysByDevice.removeAll()
+            anomalyBaselineCache.removeAll()
             legacyKeyStatsDeviceID = nil
             modifierTracker.reset()
             lastMousePoint = nil

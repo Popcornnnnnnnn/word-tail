@@ -9,8 +9,8 @@ public struct KeyStatsAnomalyBaseline: Equatable, Sendable {
     public let p90Keys: Int
 
     public init(days: [DailyKeyStatsRecord]) {
-        let clickValues = days.map(\.totalClicks).filter { $0 > 0 }.sorted()
-        let keyValues = days.map(\.keyPresses).filter { $0 > 0 }.sorted()
+        let clickValues = days.map { max(0, $0.totalClicks) }.filter { $0 > 0 }.sorted()
+        let keyValues = days.map { max(0, $0.keyPresses) }.filter { $0 > 0 }.sorted()
         self.clickDayCount = clickValues.count
         self.medianClicks = Self.percentile(sorted: clickValues, p: 0.50)
         self.p90Clicks = Self.percentile(sorted: clickValues, p: 0.90)
@@ -70,12 +70,14 @@ public enum KeyStatsAnomalyFilter {
         if clicks > maxPlausibleDailyClicks {
             return true
         }
-        if clicks >= clickToKeyRatioFloor && clicks > max(clickToKeyRatioFloor, keys * 20) {
+        let clicksD = Double(clicks)
+        let safeKeysD = Double(max(0, keys))
+        if clicks >= clickToKeyRatioFloor && clicksD > max(Double(clickToKeyRatioFloor), safeKeysD * 20.0) {
             return true
         }
         if baseline.clickDayCount >= 7,
            clicks >= relativeClickAnomalyFloor,
-           clicks > max(baseline.p90Clicks * 10, baseline.medianClicks * 20) {
+           clicksD > max(Double(baseline.p90Clicks) * 10.0, Double(baseline.medianClicks) * 20.0) {
             return true
         }
         return false
@@ -89,9 +91,10 @@ public enum KeyStatsAnomalyFilter {
         if keys > maxPlausibleDailyKeys {
             return true
         }
+        let keysD = Double(keys)
         if baseline.keyDayCount >= 7,
            keys >= relativeKeyAnomalyFloor,
-           keys > max(baseline.p90Keys * 8, baseline.medianKeys * 15) {
+           keysD > max(Double(baseline.p90Keys) * 8.0, Double(baseline.medianKeys) * 15.0) {
             return true
         }
         return false
@@ -106,8 +109,38 @@ public enum KeyStatsAnomalyFilter {
         var filteredKeys = 0
         var hadDistanceAnomaly = false
 
-        let rawClicks = max(0, day.totalClicks)
-        let rawKeys = max(0, day.keyPresses)
+        // Clamp any negative imported component counters so sums never go negative.
+        clean.keyPresses = max(0, clean.keyPresses)
+        clean.autoRepeatPresses = max(0, clean.autoRepeatPresses)
+        clean.romanKeyPresses = max(0, clean.romanKeyPresses)
+        clean.nonRomanKeyPresses = max(0, clean.nonRomanKeyPresses)
+        clean.backspacePresses = max(0, clean.backspacePresses)
+        clean.leftHandPresses = max(0, clean.leftHandPresses)
+        clean.rightHandPresses = max(0, clean.rightHandPresses)
+        clean.leftClicks = max(0, clean.leftClicks)
+        clean.rightClicks = max(0, clean.rightClicks)
+        clean.middleClicks = max(0, clean.middleClicks)
+        clean.sideBackClicks = max(0, clean.sideBackClicks)
+        clean.sideForwardClicks = max(0, clean.sideForwardClicks)
+        clean.peakKPS = max(0, clean.peakKPS)
+        clean.peakCPS = max(0, clean.peakCPS)
+        clean.tabsAccepted = max(0, clean.tabsAccepted)
+        clean.charactersSaved = max(0, clean.charactersSaved)
+        clean.hourlyKeys = clean.hourlyKeys.map { max(0, $0) }
+        clean.hourlyClicks = clean.hourlyClicks.map { max(0, $0) }
+        for bid in Array(clean.appStats.keys) {
+            guard var app = clean.appStats[bid] else { continue }
+            app.keyPresses = max(0, app.keyPresses)
+            app.leftClicks = max(0, app.leftClicks)
+            app.rightClicks = max(0, app.rightClicks)
+            app.otherClicks = max(0, app.otherClicks)
+            app.tabsAccepted = max(0, app.tabsAccepted)
+            app.charactersSaved = max(0, app.charactersSaved)
+            clean.appStats[bid] = app
+        }
+
+        let rawClicks = clean.totalClicks
+        let rawKeys = clean.keyPresses
 
         if isAbnormalClicks(clicks: rawClicks, keys: rawKeys, baseline: baseline) {
             filteredClicks = rawClicks

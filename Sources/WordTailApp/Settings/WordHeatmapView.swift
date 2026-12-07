@@ -10,7 +10,7 @@ enum WordHeatmapDisplayStyle: String, CaseIterable, Identifiable {
 
 struct WordHeatmapCard: View {
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("WordTailHeatmapTheme") private var heatmapThemeRaw: String = HeatmapTheme.viridis.rawValue
+    @AppStorage("WordTailHeatmapTheme") private var heatmapThemeRaw: String = HeatmapTheme.indigo.rawValue
     @AppStorage("WordTailWordHeatmapStyle") private var displayStyleRaw: String = WordHeatmapDisplayStyle.cloud.rawValue
 
     let snapshot: WordHeatmapSnapshot
@@ -29,7 +29,7 @@ struct WordHeatmapCard: View {
 
     private var theme: HeatmapTheme {
         if let showcaseThemeOverride { return showcaseThemeOverride }
-        return HeatmapTheme(rawValue: heatmapThemeRaw) ?? .viridis
+        return HeatmapTheme(rawValue: heatmapThemeRaw) ?? .indigo
     }
 
     private var displayStyle: WordHeatmapDisplayStyle {
@@ -93,6 +93,23 @@ struct WordHeatmapCard: View {
         .onChange(of: snapshot.selectedBundleID) { _, _ in
             hoveredEntry = nil
             selectedWordID = nil
+        }
+        .onChange(of: displayStyleRaw) { _, _ in
+            hoveredEntry = nil
+            if displayStyle == .tiles, let sel = selectedWordID {
+                let visibleIDs = Set(snapshot.entries.prefix(28).map(\.id))
+                if !visibleIDs.contains(sel) {
+                    selectedWordID = nil
+                }
+            }
+        }
+        .onChange(of: snapshot.entries) { _, newEntries in
+            if let sel = selectedWordID, !newEntries.contains(where: { $0.id == sel }) {
+                selectedWordID = nil
+            }
+            if let hov = hoveredEntry, !newEntries.contains(where: { $0.id == hov.id }) {
+                hoveredEntry = nil
+            }
         }
     }
 
@@ -211,9 +228,10 @@ struct WordHeatmapCard: View {
         let strongFill = theme.needsLightText(intensity: entry.intensity, scheme: scheme)
         let primaryText: Color = strongFill ? .white : Color.primary.opacity(0.90)
         let isHovered = hoveredEntry?.id == entry.id
-        let isSelected = selectedWordID == entry.id
+        let activeSelectedID = selectedEntry?.id
+        let isSelected = activeSelectedID == entry.id
         let badgeText = compactBadge(entry.heatValue, suffix: snapshot.metric == .charsSaved ? "c" : "")
-        let isDimmed = (hoveredEntry != nil && !isHovered) || (selectedWordID != nil && !isSelected && hoveredEntry == nil)
+        let isDimmed = (hoveredEntry != nil && !isHovered) || (activeSelectedID != nil && !isSelected && hoveredEntry == nil)
 
         Button {
             guard !isStaticShowcase else { return }
@@ -363,7 +381,8 @@ struct WordHeatmapCard: View {
                 .buttonStyle(.plain)
                 .help("Hide high-frequency English function words (the, and, for, that…)")
             } else {
-                Text("Top \(snapshot.entries.count) of \(snapshot.totalUniqueWords) words · Click any word to inspect")
+                let visibleCount = displayStyle == .tiles ? min(28, snapshot.entries.count) : snapshot.entries.count
+                Text("Top \(visibleCount) of \(snapshot.totalUniqueWords) words · Click any word to inspect")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
             }
@@ -555,14 +574,28 @@ private final class WordCloudLayoutCache {
         hasher.combine(seed)
         for item in items {
             hasher.combine(item.id)
+            hasher.combine(item.word)
             hasher.combine(item.heatValue)
         }
         let key = "\(roundedW)x\(roundedH)-\(seed)-\(items.count)-\(hasher.finalize())"
 
+        let liveByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+
         lock.lock()
         if let hit = entries.first(where: { $0.key == key }) {
             lock.unlock()
-            return hit.value
+            return hit.value.map { placed in
+                if let latest = liveByID[placed.id] {
+                    return PlacedCloudWord(
+                        entry: latest,
+                        frame: placed.frame,
+                        fontSize: placed.fontSize,
+                        isBold: placed.isBold,
+                        isVertical: placed.isVertical
+                    )
+                }
+                return placed
+            }
         }
         lock.unlock()
 
@@ -598,7 +631,8 @@ private struct InteractiveWordCloudCanvas: View {
         GeometryReader { geo in
             let size = CGSize(width: max(200, geo.size.width), height: canvasHeight)
             let placed = WordCloudLayoutCache.shared.words(for: entries, canvasSize: size, seed: seed)
-            let activeFocusID = hoveredEntry?.id ?? selectedWordID
+            let validSelectedID = selectedWordID.flatMap { sel in placed.contains(where: { $0.id == sel }) ? sel : nil }
+            let activeFocusID = hoveredEntry?.id ?? validSelectedID
 
             ZStack(alignment: .topLeading) {
                 Color.clear
@@ -612,7 +646,7 @@ private struct InteractiveWordCloudCanvas: View {
 
                 ForEach(placed) { item in
                     let isHovered = hoveredEntry?.id == item.id
-                    let isSelected = selectedWordID == item.id
+                    let isSelected = validSelectedID == item.id
                     let isFocused = isHovered || isSelected
                     let isDimmed = (activeFocusID != nil && !isFocused)
                     let textColor = theme.cloudTextColor(forIntensity: item.entry.intensity, scheme: scheme)
@@ -633,10 +667,9 @@ private struct InteractiveWordCloudCanvas: View {
                                 .stroke(isSelected ? textColor.opacity(0.65) : (isHovered ? textColor.opacity(0.38) : Color.clear), lineWidth: 1.2)
                         )
                         .rotationEffect(item.isVertical ? .degrees(-90) : .zero)
+                        .frame(width: item.frame.width, height: item.frame.height)
                         .scaleEffect(isHovered ? 1.09 : (isSelected ? 1.04 : 1.0))
                         .opacity(isDimmed ? 0.30 : 1.0)
-                        .position(x: item.frame.midX, y: item.frame.midY)
-                        .zIndex(isHovered ? 20 : (isSelected ? 10 : 1))
                         .contentShape(Rectangle())
                         .onHover { inside in
                             guard !isStaticShowcase else { return }
@@ -654,6 +687,8 @@ private struct InteractiveWordCloudCanvas: View {
                                 selectedWordID = (selectedWordID == item.id) ? nil : item.id
                             }
                         }
+                        .position(x: item.frame.midX, y: item.frame.midY)
+                        .zIndex(isHovered ? 20 : (isSelected ? 10 : 1))
                 }
 
                 if let hovered = hoveredEntry,

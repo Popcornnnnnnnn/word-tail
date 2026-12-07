@@ -591,10 +591,11 @@ final class SettingsViewModel: ObservableObject {
             appDisplayNameCache[app.bundleID] = app.displayName
         }
         for bid in usage.appVocabulary.keys where appDisplayNameCache[bid] == nil {
-            let resolved = Self.friendlyAppTitle(bundleID: bid, rawName: Self.appName(forBundleID: bid))
-            if resolved != bid {
-                appDisplayNameCache[bid] = resolved
-            }
+            let raw = Self.appName(forBundleID: bid)
+            let resolved = raw != bid
+                ? Self.friendlyAppTitle(bundleID: bid, rawName: raw)
+                : WordHeatmapBuilder.resolveDisplayName(for: bid, lookup: [:])
+            appDisplayNameCache[bid] = resolved
         }
         wordHeatmap = WordHeatmapBuilder.build(
             usageSnapshot: usage,

@@ -190,7 +190,9 @@ public enum WordHeatmapBuilder {
         }
         availableApps.sort { lhs, rhs in
             if lhs.totalUses != rhs.totalUses { return lhs.totalUses > rhs.totalUses }
-            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+            let cmp = lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.bundleID < rhs.bundleID
         }
 
         let effectiveBundleID: String? = {

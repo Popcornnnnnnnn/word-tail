@@ -30,7 +30,7 @@ Most modern macOS autocomplete utilities wrap multi-gigabyte local or cloud LLMs
 
 - **Zero LLM, ~3 ms latency:** Combines macOS's grammar-aware `NSSpellChecker`, a curated **180+ CS/AI/quant lexicon**, **personal 2-word bigrams**, **per-app vocabulary**, and **typo-trap rescue**.
 - **Built for bilingual & technical typists:** Stays **100% silent** whenever you switch to a non-Roman input method (Chinese Pinyin, Rime, Doubao, Japanese, Korean), focus a password field (`SecureEventInput` / `AXSecureTextField`), or edit code files inside IDEs and terminals.
-- **Built-in KeyStats + Linguistic Insights (100% local, zero telemetry):** Includes a complete hardware & habit studio—daily/7D/30D/all-time keystrokes, peak KPS/CPS, Left/Right hand balance, Roman vs CJK ratio, mouse travel (`Marathons`), scroll distance (`Everests`), a 65-key MacBook ANSI heatmap, 14-week activity calendar, per-app breakdowns, top shortcuts, saved keystrokes, burst WPM, and personal typo traps—plus JSON export & `KeyStats` backup import.
+- **Built-in KeyStats + Linguistic Insights (100% local, zero telemetry):** Includes a complete hardware & habit studio—daily/7D/30D/all-time keystrokes, peak KPS/CPS, Left/Right hand balance, Roman vs CJK ratio, mouse travel (`Marathons`), scroll distance (`Everests`), a 65-key MacBook ANSI heatmap, 53-week activity calendar with abnormal-spike filtering, per-app breakdowns, top shortcuts, saved keystrokes, burst WPM, an interactive **Word Heatmap** (packed Word Cloud & Tiles modes with Viridis and 7 palettes), and personal typo traps—plus JSON export & `KeyStats` backup import.
 - **Conflict-Free Multi-Device Sync & Signed 1-Click Updates:** Optionally sync your custom dictionary, shorthand rules, learned phrases, Typing Insights, and KeyStats across all your Macs via **iCloud Drive** or any shared folder (Dropbox, Syncthing) using per-device CRDT shards. Background update checks verify Apple `Developer ID` code signatures and update `/Applications/WordTail.app` in one click.
 
 ## Install with your AI agent (or Homebrew)
@@ -52,8 +52,8 @@ Tracks keystrokes, clicks, mouse & scroll distance, peak KPS, left/right hand ba
   <img src="docs/images/keystats-window.png" alt="WordTail KeyStats and Keyboard Heatmap window" width="800" />
 </p>
 
-### Typing Insights & Habit Learning
-WordTail learns your 2-word collocations (`pull → request`, `feature → flag`), weights vocabulary per app (`implementation` in Codex vs `important` in Mail), and automatically boosts words you frequently mistype and backspace (`definately → definitely`).
+### Typing Insights, Interactive Word Heatmap & Habit Learning
+Explore your most frequently typed and Tab-completed English words in an interactive **Word Heatmap** (packed **Word Cloud** & **Tiles** views with per-app filtering, common-word filtering, and 8 color palettes including Viridis). WordTail also learns your 2-word collocations (`pull → request`, `feature → flag`), weights vocabulary per app (`implementation` in Codex vs `important` in Mail), and automatically boosts words you frequently mistype and backspace (`definately → definitely`).
 
 <p align="center">
   <img src="docs/images/insights-window.png" alt="WordTail Typing Insights window" width="800" />

@@ -30,7 +30,7 @@
 
 - **零 LLM，约 3 ms 延迟：** 结合 macOS 语法感知的 `NSSpellChecker`、精选 **180+ 计算机/AI/量化词库**、**个人二元词组（bigram）**、**分应用词汇表**以及**易错词自动救援**。
 - **专为双语与技术写作者打造：** 一旦切换到非拉丁输入法（中文拼音、鼠须管 Rime、豆包输入法、日文、韩文）、光标停留在密码框（`SecureEventInput` / `AXSecureTextField`），或在 IDE 与终端中编辑代码文件，WordTail 会保持 **100% 静默**。
-- **内置 KeyStats 与输入洞察（100% 本地，零遥测）：** 提供完整的硬件与输入习惯工作台——今日/7 天/30 天/累计击键数、峰值 KPS/CPS、左右手平衡、拉丁与中日韩输入占比、鼠标移动距离（换算马拉松里程）、滚轮距离（换算珠峰高度）、65 键 MacBook ANSI 物理键盘热力图、14 周活跃日历、分应用统计、高频快捷键、节省击键数、爆发 WPM 与个人易错词陷阱——还支持 JSON 导出与 `KeyStats` 备份导入。
+- **内置 KeyStats 与输入洞察（100% 本地，零遥测）：** 提供完整的硬件与输入习惯工作台——今日/7 天/30 天/累计击键数、峰值 KPS/CPS、左右手平衡、拉丁与中日韩输入占比、鼠标移动距离（换算马拉松里程）、滚轮距离（换算珠峰高度）、65 键 MacBook ANSI 物理键盘热力图、带异常峰值过滤的 53 周活跃日历、分应用统计、高频快捷键、节省击键数、爆发 WPM、交互式**词汇热力图**（支持紧凑词云与色块视图及 Viridis 等 8 套配色）与个人易错词陷阱——还支持 JSON 导出与 `KeyStats` 备份导入。
 - **无冲突多设备同步与签名一键更新：** 可选通过 **iCloud Drive** 或任意共享文件夹（Dropbox、Syncthing），利用按设备分片的 CRDT 机制在多台 Mac 间同步自定义词典、简写规则、习得短语、输入洞察与 KeyStats。后台更新检查会校验 Apple `Developer ID` 代码签名，并一键更新 `/Applications/WordTail.app`。
 
 ## 让 AI Agent 帮你安装（或直接 Homebrew）
@@ -52,8 +52,8 @@
   <img src="docs/images/keystats-window.png" alt="WordTail KeyStats 与键盘热力图窗口" width="800" />
 </p>
 
-### 输入洞察与习惯学习
-WordTail 会学习你的二元词搭配（`pull → request`、`feature → flag`），按应用调整词汇权重（在 Codex 中优先 `implementation`，在邮件中优先 `important`），并自动提升你经常打错并退格修正的单词权重（`definately → definitely`）。
+### 输入洞察、交互式词汇热力图与习惯学习
+通过交互式**词汇热力图**（支持紧凑**词云**与**色块**双视图、分应用筛选、常见词过滤与 Viridis 等 8 套配色）直观查看高频输入与 Tab 补全词汇。WordTail 还会学习你的二元词搭配（`pull → request`、`feature → flag`），按应用调整词汇权重（在 Codex 中优先 `implementation`，在邮件中优先 `important`），并自动提升你经常打错并退格修正的单词权重（`definately → definitely`）。
 
 <p align="center">
   <img src="docs/images/insights-window.png" alt="WordTail 输入洞察窗口" width="800" />
