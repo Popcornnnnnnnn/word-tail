@@ -505,6 +505,48 @@ public final class TypingHabitTracker {
         }
     }
 
+    /// Records typing cadence (letters, backspaces, hourly rhythm, burst WPM) during non-Roman/CJK IME input
+    /// without polluting English word buffers, typo traps, or filler word counts.
+    public func recordNonRomanCadence(
+        isBackspace: Bool,
+        isBoundaryKey: Bool = false,
+        persistAsync: Bool = true
+    ) {
+        let date = nowProvider()
+        let now = date.timeIntervalSince1970
+        let hour = Calendar.current.component(.hour, from: date)
+
+        let work = {
+            if isBackspace {
+                self.state.totalBackspaces += 1
+                if hour >= 0 && hour < 24 {
+                    self.state.hourlyBuckets[hour].backspaces += 1
+                }
+                self.lastBurstKeyTime = now
+            } else if isBoundaryKey {
+                self.advanceBurstLocked(at: now, hour: hour)
+            } else {
+                self.state.totalTypedLetters += 1
+                if hour >= 0 && hour < 24 {
+                    self.state.hourlyBuckets[hour].typedLetters += 1
+                }
+                self.advanceBurstLocked(at: now, hour: hour)
+            }
+
+            self.keystrokesSinceFlush += 1
+            if self.keystrokesSinceFlush >= 25 {
+                self.keystrokesSinceFlush = 0
+                self.persistLocked()
+            }
+        }
+
+        if persistAsync {
+            queue.async(execute: work)
+        } else {
+            queue.sync(execute: work)
+        }
+    }
+
     @discardableResult
     public func recordTabAccepted(
         fullWord: String,

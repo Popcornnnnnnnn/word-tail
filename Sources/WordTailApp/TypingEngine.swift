@@ -794,15 +794,33 @@ final class TypingEngine {
         case .keyDown:
             let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
             let autoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            let isSecure = IsSecureEventInputEnabled()
             keyStatsStore.recordKeyDown(
                 keyCode: keyCode,
                 rawFlags: event.flags.rawValue,
                 isAutoRepeat: autoRepeat,
-                isSecureInput: IsSecureEventInputEnabled(),
+                isSecureInput: isSecure,
                 isRomanLayout: romanLayout,
                 appBundleID: bid,
                 appName: appName
             )
+            if enableHabitLearning,
+               !romanLayout,
+               !autoRepeat,
+               !isSecure,
+               bid != Bundle.main.bundleIdentifier {
+                let flags = event.flags
+                let hasShortcutMod = flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate)
+                if !hasShortcutMod, let keyName = KeyCodeMapper.keyName(forKeyCode: keyCode) {
+                    if keyName == "Delete" || keyName == "ForwardDelete" {
+                        habitTracker.recordNonRomanCadence(isBackspace: true)
+                    } else if keyName == "Space" || keyName == "Return" {
+                        habitTracker.recordNonRomanCadence(isBackspace: false, isBoundaryKey: true)
+                    } else if keyName.count == 1 {
+                        habitTracker.recordNonRomanCadence(isBackspace: false, isBoundaryKey: false)
+                    }
+                }
+            }
 
         case .flagsChanged:
             let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))

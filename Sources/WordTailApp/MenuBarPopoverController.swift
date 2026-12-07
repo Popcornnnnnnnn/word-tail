@@ -630,6 +630,7 @@ struct MenuBarPopoverView: View {
     @State private var showRateDetail: Bool = false
     @State private var hoveredTrendIndex: Int? = nil
     @State private var hoveredAppRow: Bool = false
+    @State private var hoveredKeyID: String? = nil
 
     private var systemBlue: Color {
         LinearUI.accent
@@ -1016,17 +1017,31 @@ struct MenuBarPopoverView: View {
 
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(slice.enumerated()), id: \.offset) { _, item in
+                let isHovered = hoveredKeyID == item.id
+                let sharePct = vm.today.totalKeyPresses > 0
+                    ? (Double(item.count) / Double(vm.today.totalKeyPresses) * 100.0)
+                    : 0.0
                 HStack(spacing: 3) {
-                    neutralKeycapLabel(compactKeyDisplay(item.label))
+                    neutralKeycapLabel(compactKeyDisplay(item.label), isHighlighted: isHovered)
                     Spacer(minLength: 3)
                     Text(formattedInteger(item.count))
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.system(size: 12, weight: isHovered ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(isHovered ? Color.primary : Color.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
+                .padding(.horizontal, 3)
                 .frame(height: 20.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(isHovered ? Color.primary.opacity(scheme == .dark ? 0.10 : 0.055) : Color.clear)
+                )
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    hoveredKeyID = inside ? item.id : (hoveredKeyID == item.id ? nil : hoveredKeyID)
+                }
+                .help("\(item.label): \(formattedInteger(item.count)) (\(String(format: "%.1f%%", sharePct)))")
             }
         }
         .padding(.leading, leadingPad)
@@ -1040,21 +1055,21 @@ struct MenuBarPopoverView: View {
             .frame(width: 0.5, height: 118)
     }
 
-    private func neutralKeycapLabel(_ text: String) -> some View {
+    private func neutralKeycapLabel(_ text: String, isHighlighted: Bool = false) -> some View {
         Text(text)
             .font(.system(size: 10.5, weight: .medium, design: .rounded))
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(isHighlighted ? systemBlue : Color.primary)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(Color.primary.opacity(scheme == .dark ? 0.11 : 0.055))
+                    .fill(isHighlighted ? systemBlue.opacity(scheme == .dark ? 0.18 : 0.10) : Color.primary.opacity(scheme == .dark ? 0.11 : 0.055))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .stroke(Color.primary.opacity(scheme == .dark ? 0.14 : 0.10), lineWidth: 1)
+                    .stroke(isHighlighted ? systemBlue.opacity(0.45) : Color.primary.opacity(scheme == .dark ? 0.14 : 0.10), lineWidth: 1)
             )
     }
 
@@ -1112,6 +1127,9 @@ struct MenuBarPopoverView: View {
             .animation(.easeInOut(duration: 0.2), value: vm.historyRange)
             .animation(.easeInOut(duration: 0.2), value: vm.historyMetric)
             .animation(.easeInOut(duration: 0.2), value: vm.historyStyle)
+            .onChange(of: vm.historyRange) { _, _ in hoveredTrendIndex = nil }
+            .onChange(of: vm.historyMetric) { _, _ in hoveredTrendIndex = nil }
+            .onChange(of: vm.historyStyle) { _, _ in hoveredTrendIndex = nil }
             .padding(.top, 2)
 
             Text("Total: \(totalText)")
@@ -1433,11 +1451,13 @@ private struct PopoverLinearSegmentBar<Option: Hashable>: View {
     let options: [(label: String, value: Option)]
     @Binding var selection: Option
     var expandsEvenly: Bool = false
+    @State private var hoveredOffset: Int? = nil
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, item in
+            ForEach(Array(options.enumerated()), id: \.offset) { offset, item in
                 let isSelected = (item.value == selection)
+                let isHovered = (hoveredOffset == offset)
                 Button {
                     withAnimation(.easeOut(duration: 0.14)) {
                         selection = item.value
@@ -1445,7 +1465,7 @@ private struct PopoverLinearSegmentBar<Option: Hashable>: View {
                 } label: {
                     Text(item.label)
                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : (isHovered ? Color.primary.opacity(0.85) : Color.secondary))
                         .lineLimit(1)
                         .padding(.horizontal, expandsEvenly ? 6 : 11)
                         .frame(maxWidth: expandsEvenly ? .infinity : nil)
@@ -1455,7 +1475,7 @@ private struct PopoverLinearSegmentBar<Option: Hashable>: View {
                                 .fill(
                                     isSelected
                                         ? (scheme == .dark ? Color.white.opacity(0.15) : Color.white.opacity(0.92))
-                                        : Color.clear
+                                        : (isHovered ? Color.primary.opacity(scheme == .dark ? 0.07 : 0.04) : Color.clear)
                                 )
                         )
                         .shadow(
@@ -1467,6 +1487,9 @@ private struct PopoverLinearSegmentBar<Option: Hashable>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    hoveredOffset = inside ? offset : (hoveredOffset == offset ? nil : hoveredOffset)
+                }
             }
         }
         .padding(2)
@@ -1623,49 +1646,71 @@ private struct PopoverOpenChartView: View {
         syncedValues: [Double],
         localValues: [Double]
     ) -> some View {
-        HStack(spacing: 8) {
+        // Fixed 18pt single-line slot: swaps cleanly between legend (idle) and full-width tabular readout (hover)
+        // so scrubbing never wraps legend labels or triggers popover NSPanel height jumps.
+        HStack(spacing: 6) {
             if let idx = hoveredIndex, idx >= 0, idx < points.count {
                 let dLabel = shortDateLabel(points[idx].dateKey)
+                Text(dLabel)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.primary)
+                    .fixedSize()
+
                 HStack(spacing: 4) {
-                    Text(dLabel)
-                        .foregroundStyle(Color.secondary)
-                    Text(formatMetricTooltip(syncedValues[idx]))
+                    Circle().fill(blueColor).frame(width: 5.5, height: 5.5)
+                    Text(showThisMac ? "All \(formatMetricTooltip(syncedValues[idx]))" : formatMetricTooltip(syncedValues[idx]))
                         .foregroundStyle(blueColor)
-                    if showThisMac {
-                        Text("· Mac \(formatMetricTooltip(localValues[idx]))")
-                            .foregroundStyle(orangeColor)
-                    }
                 }
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
                 .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
-                    Capsule()
-                        .fill(blueColor)
-                        .frame(width: 10, height: 2)
-                    Text("Synced total")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Color.secondary)
-                }
 
                 if showThisMac {
                     HStack(spacing: 4) {
-                        HStack(spacing: 1.5) {
-                            Rectangle().fill(orangeColor).frame(width: 2.5, height: 2)
-                            Rectangle().fill(orangeColor).frame(width: 2.5, height: 2)
-                            Rectangle().fill(orangeColor).frame(width: 2.5, height: 2)
-                        }
-                        Text("This Mac")
+                        Circle().fill(orangeColor).frame(width: 5.5, height: 5.5)
+                        Text("Mac \(formatMetricTooltip(localValues[idx]))")
+                            .foregroundStyle(orangeColor)
+                    }
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            } else {
+                Spacer(minLength: 4)
+
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        Capsule()
+                            .fill(blueColor)
+                            .frame(width: 10, height: 2)
+                        Text("Synced total")
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+
+                    if showThisMac {
+                        HStack(spacing: 4) {
+                            HStack(spacing: 1.5) {
+                                Rectangle().fill(orangeColor).frame(width: 2.5, height: 2)
+                                Rectangle().fill(orangeColor).frame(width: 2.5, height: 2)
+                                Rectangle().fill(orangeColor).frame(width: 2.5, height: 2)
+                            }
+                            Text("This Mac")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
                     }
                 }
             }
         }
+        .frame(height: 18)
     }
 
     // MARK: - Drawing
@@ -1726,9 +1771,12 @@ private struct PopoverOpenChartView: View {
         for (idx, p) in pts.enumerated() {
             let isHovered = (hoveredIdx == idx)
             guard showAllDots || isHovered else { continue }
-            let r: CGFloat = isHovered ? 3.5 : 2.2
+            let r: CGFloat = isHovered ? 4.0 : 2.2
             let dotRect = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
             context.fill(Path(ellipseIn: dotRect), with: .color(color))
+            if isHovered {
+                context.stroke(Path(ellipseIn: dotRect), with: .color(scheme == .dark ? Color.black.opacity(0.85) : Color.white), lineWidth: 1.5)
+            }
         }
     }
 
@@ -1751,10 +1799,27 @@ private struct PopoverOpenChartView: View {
         let rightPad: CGFloat = 5
         let slotW = (size.width - leftPad - rightPad) / CGFloat(count)
 
+        if let hi = hoveredIdx, hi >= 0, hi < count {
+            let slotRect = CGRect(
+                x: leftPad + slotW * CGFloat(hi),
+                y: topY,
+                width: slotW,
+                height: usableH
+            )
+            context.fill(
+                Path(roundedRect: slotRect, cornerRadius: 3),
+                with: .color(Color.primary.opacity(scheme == .dark ? 0.08 : 0.05))
+            )
+        }
+
         for idx in 0..<count {
             let centerX = leftPad + slotW * (CGFloat(idx) + 0.5)
             let sFrac = max(0, min(1, syncedValues[idx] / yMax))
             let sH = max(sFrac > 0 ? 1.5 : 0, usableH * CGFloat(sFrac))
+            let barAlpha: Double = {
+                guard let hoveredIdx else { return 0.88 }
+                return hoveredIdx == idx ? 1.0 : 0.38
+            }()
 
             if showLocal {
                 let barW = max(2.0, min(9.5, slotW * 0.34))
@@ -1775,14 +1840,12 @@ private struct PopoverOpenChartView: View {
                     width: barW,
                     height: lH
                 )
-                let highlightBoost = (hoveredIdx == idx) ? 1.0 : 0.88
-                context.fill(Path(roundedRect: syncedRect, cornerRadius: 2), with: .color(blueColor.opacity(highlightBoost)))
-                context.fill(Path(roundedRect: localRect, cornerRadius: 2), with: .color(orangeColor.opacity(highlightBoost)))
+                context.fill(Path(roundedRect: syncedRect, cornerRadius: 2), with: .color(blueColor.opacity(barAlpha)))
+                context.fill(Path(roundedRect: localRect, cornerRadius: 2), with: .color(orangeColor.opacity(barAlpha)))
             } else {
                 let barW = max(2.5, min(16.0, slotW * 0.56))
                 let rect = CGRect(x: centerX - barW * 0.5, y: bottomY - sH, width: barW, height: sH)
-                let alpha = (hoveredIdx == idx) ? 1.0 : 0.88
-                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(blueColor.opacity(alpha)))
+                context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(blueColor.opacity(barAlpha)))
             }
         }
     }

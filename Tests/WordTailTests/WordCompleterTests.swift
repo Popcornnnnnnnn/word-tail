@@ -364,6 +364,40 @@ final class WordCompleterTests: XCTestCase {
         XCTAssertTrue(snap.fillerHabits.contains(where: { $0.word == "actually" }))
     }
 
+    func testTypingHabitTrackerRecordsNonRomanChineseCadenceWithoutPollutingEnglishWords() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WordTailChineseHabits-\(UUID().uuidString)", isDirectory: true)
+        var simulatedTime = Date(timeIntervalSince1970: 1_700_000_000)
+        let tracker = TypingHabitTracker(
+            fileURL: tempDir.appendingPathComponent("insights.json"),
+            nowProvider: { simulatedTime },
+            validWordChecker: { _ in true }
+        )
+
+        // Simulate a Chinese Pinyin burst (letters + candidate space commits + 2 backspaces)
+        for i in 0..<18 {
+            simulatedTime.addTimeInterval(0.18)
+            tracker.recordNonRomanCadence(isBackspace: false, isBoundaryKey: (i == 5 || i == 11 || i == 17), persistAsync: false)
+        }
+        simulatedTime.addTimeInterval(0.15)
+        tracker.recordNonRomanCadence(isBackspace: true, persistAsync: false)
+        simulatedTime.addTimeInterval(0.15)
+        tracker.recordNonRomanCadence(isBackspace: true, persistAsync: false)
+
+        // Flush burst by resetting session context
+        tracker.resetSessionContext()
+
+        let snap = tracker.snapshot()
+        XCTAssertEqual(snap.totalTypedLetters, 15)
+        XCTAssertEqual(snap.totalBackspaces, 2)
+        XCTAssertGreaterThan(snap.peakBurstWPM, 0)
+        XCTAssertGreaterThan(snap.averageBurstWPM, 0)
+        XCTAssertTrue(snap.typoTraps.isEmpty, "Pinyin cadence must not pollute English typo traps")
+        XCTAssertTrue(snap.fillerHabits.isEmpty, "Pinyin cadence must not pollute English filler counts")
+        XCTAssertEqual(snap.hourlyBuckets.reduce(0) { $0 + $1.typedLetters }, 15)
+        XCTAssertEqual(snap.hourlyBuckets.reduce(0) { $0 + $1.backspaces }, 2)
+    }
+
     func testKeyStatsStoreHardwareTelemetrySecurePrivacyAndExternalImport() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("WordTailKeyStats-\(UUID().uuidString)", isDirectory: true)
