@@ -217,13 +217,63 @@ enum ShowcaseExporter {
         )
 
         // 3. Insights window screenshot
+        let sampleWordUsage = WordUsageSnapshot(
+            acceptedCounts: [
+                "implementation": 24, "architecture": 19, "quantitative": 16, "typescript": 19,
+                "idempotent": 14, "asynchronous": 13, "deployment": 12, "benchmark": 11,
+                "calibration": 10, "telemetry": 10, "verification": 9, "concurrency": 9,
+                "repository": 8, "regression": 8, "deterministic": 7, "throughput": 7,
+                "completion": 7, "kubernetes": 6, "infrastructure": 6, "checkpoint": 6,
+                "alignment": 5, "heuristic": 5, "observability": 5, "serialization": 4,
+                "refactor": 4, "workflow": 4, "snapshot": 4, "baseline": 3
+            ],
+            appVocabulary: [
+                "com.openai.codex": [
+                    "implementation": 38, "architecture": 29, "typescript": 27, "idempotent": 22,
+                    "asynchronous": 19, "verification": 18, "concurrency": 16, "regression": 15,
+                    "benchmark": 14, "deterministic": 13, "refactor": 12, "snapshot": 11,
+                    "workflow": 11, "repository": 10, "calibration": 9, "baseline": 9,
+                    "the": 140, "and": 98, "that": 72, "with": 65
+                ],
+                "com.google.Chrome": [
+                    "quantitative": 26, "deployment": 21, "telemetry": 18, "kubernetes": 15,
+                    "throughput": 14, "infrastructure": 13, "observability": 11, "implementation": 10,
+                    "architecture": 9, "checkpoint": 9, "completion": 8, "serialization": 7,
+                    "the": 85, "for": 61
+                ],
+                "com.apple.Notes": [
+                    "calibration": 12, "alignment": 11, "heuristic": 10, "quantitative": 8,
+                    "benchmark": 7, "baseline": 6, "workflow": 5
+                ]
+            ],
+            customWords: ["typescript", "wordtail"],
+            customCasing: ["typescript": "TypeScript", "wordtail": "WordTail"]
+        )
+        let sampleSavedByWord: [String: Int] = [
+            "implementation": 168, "quantitative": 132, "architecture": 124, "asynchronous": 104,
+            "typescript": 95, "idempotent": 84, "deployment": 78, "verification": 72,
+            "calibration": 64, "telemetry": 58, "concurrency": 54, "deterministic": 49
+        ]
+        let sampleWordHeatmap = WordHeatmapBuilder.build(
+            usageSnapshot: sampleWordUsage,
+            savedByWord: sampleSavedByWord,
+            appDisplayNames: [
+                "com.openai.codex": "Codex (ChatGPT)",
+                "com.google.Chrome": "Google Chrome",
+                "com.apple.Notes": "Notes"
+            ],
+            metric: .allWords,
+            hideCommonWords: true,
+            limit: 23
+        )
         let insightsVM = SettingsViewModel(
             showcaseSection: .insights,
             insights: sampleInsights,
             bigrams: sampleBigrams,
             vocabulary: sampleVocab,
             keyStats: sampleKeyStats,
-            showcaseAppIcons: appIconsMap
+            showcaseAppIcons: appIconsMap,
+            wordHeatmap: sampleWordHeatmap
         )
         try renderSwiftUIViewToPNG(
             MacWindowFrameBackdrop(size: windowShotSize) {

@@ -273,6 +273,31 @@ public final class UserHistoryStore {
         }
     }
 
+    public func wordUsageSnapshot() -> WordUsageSnapshot {
+        queue.sync {
+            var mergedCounts = counts
+            var mergedApps = appVocabulary
+            for shard in remoteShards.values {
+                for (word, cnt) in shard.counts where cnt > 0 {
+                    mergedCounts[word, default: 0] += cnt
+                }
+                for (bundleID, words) in shard.appVocabulary where !bundleID.isEmpty {
+                    var bucket = mergedApps[bundleID] ?? [:]
+                    for (word, cnt) in words where cnt > 0 {
+                        bucket[word, default: 0] += cnt
+                    }
+                    mergedApps[bundleID] = bucket
+                }
+            }
+            return WordUsageSnapshot(
+                acceptedCounts: mergedCounts,
+                appVocabulary: mergedApps,
+                customWords: customWords,
+                customCasing: customCasing
+            )
+        }
+    }
+
     @discardableResult
     public func addCustomWord(_ rawWord: String, persistAsync: Bool = true) -> Bool {
         let trimmed = rawWord.trimmingCharacters(in: .whitespacesAndNewlines)

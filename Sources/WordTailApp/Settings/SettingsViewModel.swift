@@ -27,9 +27,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 final class SettingsViewModel: ObservableObject {
     private let engine: TypingEngine?
+    private let historyStore: UserHistoryStore?
+    private let habitTracker: TypingHabitTracker?
     private let autoUpdater: AutoUpdateManager?
     private let onStateChange: () -> Void
     let isStaticShowcase: Bool
+    private var appDisplayNameCache: [String: String] = [:]
 
     @Published var selectedSection: SettingsSection = .keyStats
 
@@ -243,6 +246,25 @@ final class SettingsViewModel: ObservableObject {
     @Published var newRuleReplacement: String = ""
     @Published var insights: TypingInsightsSnapshot = TypingInsightsSnapshot()
     @Published var learnedBigrams: [BigramHabitEntry] = []
+    @Published var wordHeatmapMetric: WordHeatmapMetric = .allWords {
+        didSet {
+            guard !isRefreshing, !isStaticShowcase else { return }
+            refreshWordHeatmap()
+        }
+    }
+    @Published var wordHeatmapSelectedBundleID: String? = nil {
+        didSet {
+            guard !isRefreshing, !isStaticShowcase else { return }
+            refreshWordHeatmap()
+        }
+    }
+    @Published var wordHeatmapHideCommonWords: Bool = true {
+        didSet {
+            guard !isRefreshing, !isStaticShowcase else { return }
+            refreshWordHeatmap()
+        }
+    }
+    @Published var wordHeatmap: WordHeatmapSnapshot = .empty
     @Published var keyStatsRange: StatsTimeRange = .today {
         didSet {
             guard !isRefreshing, !isStaticShowcase else { return }
@@ -334,11 +356,15 @@ final class SettingsViewModel: ObservableObject {
     @MainActor
     init(
         engine: TypingEngine,
+        historyStore: UserHistoryStore,
+        habitTracker: TypingHabitTracker,
         autoUpdater: AutoUpdateManager? = nil,
         currentApp: (name: String, bundleID: String)?,
         onStateChange: @escaping () -> Void
     ) {
         self.engine = engine
+        self.historyStore = historyStore
+        self.habitTracker = habitTracker
         self.autoUpdater = autoUpdater
         self.onStateChange = onStateChange
         self.isStaticShowcase = false
@@ -398,9 +424,12 @@ final class SettingsViewModel: ObservableObject {
         keyStats: KeyStatsAggregateSnapshot = KeyStatsAggregateSnapshot(),
         hourlyTrendBuckets: [HourlyTrendBucket] = [],
         showcaseAppIcons: [String: NSImage] = [:],
-        proUI: WordTailProUIState? = nil
+        proUI: WordTailProUIState? = nil,
+        wordHeatmap: WordHeatmapSnapshot = .empty
     ) {
         self.engine = nil
+        self.historyStore = nil
+        self.habitTracker = nil
         self.autoUpdater = nil
         self.onStateChange = {}
         self.isStaticShowcase = true
@@ -435,6 +464,10 @@ final class SettingsViewModel: ObservableObject {
         self.launchAtLogin = true
         self.insights = insights
         self.learnedBigrams = bigrams
+        self.wordHeatmap = wordHeatmap
+        self.wordHeatmapMetric = wordHeatmap.metric
+        self.wordHeatmapSelectedBundleID = wordHeatmap.selectedBundleID
+        self.wordHeatmapHideCommonWords = wordHeatmap.hideCommonWords
         self.vocabularyEntries = vocabulary
         self.keyStatsRange = keyStats.range
         self.keyStatsDeviceScope = keyStats.deviceScope
@@ -488,6 +521,7 @@ final class SettingsViewModel: ObservableObject {
         keyStats = keyStatsRange == .today
             ? engine.keyStatsStore.singleDaySnapshot(for: selectedStatsDate, deviceScope: keyStatsDeviceScope)
             : engine.keyStatsStore.snapshot(for: keyStatsRange, deviceScope: keyStatsDeviceScope)
+        refreshWordHeatmap()
         let hourly = engine.keyStatsStore.hourlyTrend(for: selectedStatsDate, recent24Hours: hourlyRecent24Hours)
         hourlyTrendBuckets = hourly.buckets
         busiestKeyHour = hourly.busiestKeyHour
@@ -546,6 +580,37 @@ final class SettingsViewModel: ObservableObject {
         insights = engine.insightsSnapshot()
         learnedBigrams = engine.topBigrams(limit: 8)
         keyStats = engine.keyStatsStore.snapshot(for: keyStatsRange, deviceScope: keyStatsDeviceScope)
+        refreshWordHeatmap()
+    }
+
+    func refreshWordHeatmap() {
+        guard !isStaticShowcase, let historyStore, let habitTracker else { return }
+        let usage = historyStore.wordUsageSnapshot()
+        let saved = habitTracker.savedCharsByWord()
+        for app in keyStats.topApps where !app.displayName.isEmpty {
+            appDisplayNameCache[app.bundleID] = app.displayName
+        }
+        for bid in usage.appVocabulary.keys where appDisplayNameCache[bid] == nil {
+            let resolved = Self.friendlyAppTitle(bundleID: bid, rawName: Self.appName(forBundleID: bid))
+            if resolved != bid {
+                appDisplayNameCache[bid] = resolved
+            }
+        }
+        wordHeatmap = WordHeatmapBuilder.build(
+            usageSnapshot: usage,
+            savedByWord: saved,
+            appDisplayNames: appDisplayNameCache,
+            metric: wordHeatmapMetric,
+            selectedBundleID: wordHeatmapSelectedBundleID,
+            hideCommonWords: wordHeatmapHideCommonWords
+        )
+    }
+
+    func pinWordFromHeatmap(_ word: String) {
+        guard let engine, !isStaticShowcase, engine.addCustomWord(word) else { return }
+        vocabularyEntries = engine.vocabularyEntries()
+        refreshWordHeatmap()
+        pushSyncInBackgroundIfEnabled()
     }
 
     func clearInsights() {
@@ -554,6 +619,7 @@ final class SettingsViewModel: ObservableObject {
         insights = engine.insightsSnapshot()
         learnedBigrams = []
         phraseEntries = engine.phrasePredictor.allEntries()
+        refreshWordHeatmap()
     }
 
     var canImportFromInstalledKeyStats: Bool {
@@ -771,6 +837,7 @@ final class SettingsViewModel: ObservableObject {
         guard let engine, engine.addCustomWord(newCustomWordInput) else { return }
         newCustomWordInput = ""
         vocabularyEntries = engine.vocabularyEntries()
+        refreshWordHeatmap()
         pushSyncInBackgroundIfEnabled()
     }
 
@@ -778,6 +845,7 @@ final class SettingsViewModel: ObservableObject {
         guard let engine else { return }
         engine.removeVocabularyWord(word)
         vocabularyEntries = engine.vocabularyEntries()
+        refreshWordHeatmap()
         pushSyncInBackgroundIfEnabled()
     }
 
@@ -788,6 +856,7 @@ final class SettingsViewModel: ObservableObject {
         phraseEntries = []
         correctionRules = []
         learnedBigrams = []
+        refreshWordHeatmap()
         pushSyncInBackgroundIfEnabled()
     }
 
@@ -922,6 +991,7 @@ final class SettingsViewModel: ObservableObject {
         keyStats = keyStatsRange == .today
             ? engine.keyStatsStore.singleDaySnapshot(for: selectedStatsDate, deviceScope: keyStatsDeviceScope)
             : engine.keyStatsStore.snapshot(for: keyStatsRange, deviceScope: keyStatsDeviceScope)
+        refreshWordHeatmap()
         let hourly = engine.keyStatsStore.hourlyTrend(for: selectedStatsDate, recent24Hours: hourlyRecent24Hours)
         hourlyTrendBuckets = hourly.buckets
         busiestKeyHour = hourly.busiestKeyHour
@@ -972,6 +1042,7 @@ final class SettingsViewModel: ObservableObject {
         keyStats = keyStatsRange == .today
             ? engine.keyStatsStore.singleDaySnapshot(for: selectedStatsDate, deviceScope: keyStatsDeviceScope)
             : engine.keyStatsStore.snapshot(for: keyStatsRange, deviceScope: keyStatsDeviceScope)
+        refreshWordHeatmap()
         let hourly = engine.keyStatsStore.hourlyTrend(for: selectedStatsDate, recent24Hours: hourlyRecent24Hours)
         hourlyTrendBuckets = hourly.buckets
         busiestKeyHour = hourly.busiestKeyHour

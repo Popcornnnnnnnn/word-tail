@@ -397,6 +397,12 @@ public final class TypingHabitTracker {
         }
     }
 
+    public func savedCharsByWord() -> [String: Int] {
+        queue.sync {
+            combinedStateLocked().savedByWord
+        }
+    }
+
     public func recordSuggestionShownOncePerWord() {
         queue.sync {
             guard !shownOpportunityForCurrentWord else { return }

@@ -808,6 +808,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(
                 engine: engine,
+                historyStore: historyStore,
+                habitTracker: habitTracker,
                 autoUpdater: autoUpdater,
                 currentApp: target,
                 onStateChange: { [weak self] in self?.updateStatusIcon() }

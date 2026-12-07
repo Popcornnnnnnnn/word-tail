@@ -222,6 +222,8 @@ final class SettingsWindowController: NSWindowController {
 
     init(
         engine: TypingEngine,
+        historyStore: UserHistoryStore,
+        habitTracker: TypingHabitTracker,
         autoUpdater: AutoUpdateManager,
         currentApp: (name: String, bundleID: String)?,
         onStateChange: @escaping () -> Void
@@ -229,6 +231,8 @@ final class SettingsWindowController: NSWindowController {
         super.init(window: nil)
         self.viewModel = SettingsViewModel(
             engine: engine,
+            historyStore: historyStore,
+            habitTracker: habitTracker,
             autoUpdater: autoUpdater,
             currentApp: currentApp,
             onStateChange: onStateChange

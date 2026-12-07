@@ -32,7 +32,7 @@ struct InsightsSettingsView: View {
                     }
                 }
                 Spacer()
-                if vm.insights.totalTypedLetters > 0 || vm.insights.tabsAccepted > 0 || !vm.learnedBigrams.isEmpty {
+                if vm.insights.totalTypedLetters > 0 || vm.insights.tabsAccepted > 0 || !vm.learnedBigrams.isEmpty || !vm.wordHeatmap.isEmpty {
                     LinearActionButton(title: "Reset", icon: "arrow.counterclockwise") {
                         vm.clearInsights()
                     }
@@ -69,6 +69,15 @@ struct InsightsSettingsView: View {
                     subtitle: "\(vm.insights.imeSwitches) IME switches"
                 )
             }
+
+            WordHeatmapCard(
+                snapshot: vm.wordHeatmap,
+                metric: $vm.wordHeatmapMetric,
+                selectedBundleID: $vm.wordHeatmapSelectedBundleID,
+                hideCommonWords: $vm.wordHeatmapHideCommonWords,
+                isStaticShowcase: vm.isStaticShowcase,
+                onPinWord: { vm.pinWordFromHeatmap($0) }
+            )
 
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline) {

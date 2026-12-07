@@ -2147,7 +2147,7 @@ private struct ActivityCalendarCard: View {
     }
 }
 
-private struct HeatScaleLegend: View {
+struct HeatScaleLegend: View {
     @Environment(\.colorScheme) private var scheme
     let theme: HeatmapTheme
 
