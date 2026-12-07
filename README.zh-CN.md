@@ -33,6 +33,14 @@
 - **内置 KeyStats 与输入洞察（100% 本地，零遥测）：** 提供完整的硬件与输入习惯工作台——今日/7 天/30 天/累计击键数、峰值 KPS/CPS、左右手平衡、拉丁与中日韩输入占比、鼠标移动距离（换算马拉松里程）、滚轮距离（换算珠峰高度）、65 键 MacBook ANSI 物理键盘热力图、14 周活跃日历、分应用统计、高频快捷键、节省击键数、爆发 WPM 与个人易错词陷阱——还支持 JSON 导出与 `KeyStats` 备份导入。
 - **无冲突多设备同步与签名一键更新：** 可选通过 **iCloud Drive** 或任意共享文件夹（Dropbox、Syncthing），利用按设备分片的 CRDT 机制在多台 Mac 间同步自定义词典、简写规则、习得短语、输入洞察与 KeyStats。后台更新检查会校验 Apple `Developer ID` 代码签名，并一键更新 `/Applications/WordTail.app`。
 
+## 让 AI Agent 帮你安装（或直接 Homebrew）
+
+运行 `brew install --cask Popcornnnnnnnn/tap/wordtail`、下载[已签名发布版](https://github.com/Popcornnnnnnnn/word-tail/releases)，或直接把下面这段话发给 **Claude Code、Codex、Cursor 或任意编程 Agent**：
+
+```text
+帮我在 Mac（macOS 14+）上安装 https://github.com/Popcornnnnnnnn/word-tail。按 README.zh-CN.md 执行：通过 Homebrew Cask（`brew install --cask Popcornnnnnnnn/tap/wordtail`）安装（或按我要求从源码构建），打开 WordTail.app，并引导我开启「辅助功能」（以及可选的「屏幕录制」）权限以确保行内 Tab 补全正常工作。
+```
+
 ---
 
 ## 界面截图
@@ -108,6 +116,9 @@ brew upgrade --cask Popcornnnnnnnn/tap/wordtail
 ### 方式 B：下载预编译发布版
 从 [**Releases**](https://github.com/Popcornnnnnnnn/word-tail/releases) 下载经过 Developer ID 签名并由 Apple 公证的 `WordTail-*-macOS.zip`，解压后将 **`WordTail.app`** 拖入 `/Applications`。
 
+<details>
+<summary><strong>方式 C：从源码构建（供 Agent 或贡献者参考）</strong></summary>
+
 ### 方式 C：从源码构建
 需要 **macOS 14.0 (Sonoma)+** 与 **Swift 5.10+ / Xcode Command Line Tools**：
 
@@ -122,6 +133,8 @@ swift test
 ./scripts/build_app.sh --install
 open /Applications/WordTail.app
 ```
+
+</details>
 
 首次启动时，请在 **系统设置 → 隐私与安全性** 中授予 **辅助功能**（以及如有提示的 **输入监控**）权限。WordTail 会在 1.5 秒内自动检测到权限授权——无需重启应用。你也可以在菜单栏弹窗或 **偏好设置** 中授予 **屏幕录制** 权限以启用自动亚像素基线锁定；未授权时会自动回退到内置光标几何计算。
 

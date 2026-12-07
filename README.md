@@ -33,6 +33,14 @@ Most modern macOS autocomplete utilities wrap multi-gigabyte local or cloud LLMs
 - **Built-in KeyStats + Linguistic Insights (100% local, zero telemetry):** Includes a complete hardware & habit studio—daily/7D/30D/all-time keystrokes, peak KPS/CPS, Left/Right hand balance, Roman vs CJK ratio, mouse travel (`Marathons`), scroll distance (`Everests`), a 65-key MacBook ANSI heatmap, 14-week activity calendar, per-app breakdowns, top shortcuts, saved keystrokes, burst WPM, and personal typo traps—plus JSON export & `KeyStats` backup import.
 - **Conflict-Free Multi-Device Sync & Signed 1-Click Updates:** Optionally sync your custom dictionary, shorthand rules, learned phrases, Typing Insights, and KeyStats across all your Macs via **iCloud Drive** or any shared folder (Dropbox, Syncthing) using per-device CRDT shards. Background update checks verify Apple `Developer ID` code signatures and update `/Applications/WordTail.app` in one click.
 
+## Install with your AI agent (or Homebrew)
+
+Run `brew install --cask Popcornnnnnnnn/tap/wordtail`, grab the [signed release](https://github.com/Popcornnnnnnnn/word-tail/releases), or send this to **Claude Code, Codex, Cursor, or any coding agent**:
+
+```text
+Install https://github.com/Popcornnnnnnnn/word-tail on my Mac (macOS 14+). Follow its README: install via Homebrew Cask (`brew install --cask Popcornnnnnnnn/tap/wordtail`) or build from source if requested, open WordTail.app, and guide me through granting Accessibility (and optional Screen Recording) permission so inline Tab completion works.
+```
+
 ---
 
 ## Screenshots
@@ -108,6 +116,9 @@ brew upgrade --cask Popcornnnnnnnn/tap/wordtail
 ### Option B: Download Prebuilt Release
 Download the Developer ID signed and Apple-notarized `WordTail-*-macOS.zip` from [**Releases**](https://github.com/Popcornnnnnnnn/word-tail/releases), unzip, and drag **`WordTail.app`** to `/Applications`.
 
+<details>
+<summary><strong>Option C: Build from Source (for agents or contributors)</strong></summary>
+
 ### Option C: Build from Source
 Requires **macOS 14.0 (Sonoma)+** and **Swift 5.10+ / Xcode Command Line Tools**:
 
@@ -122,6 +133,8 @@ swift test
 ./scripts/build_app.sh --install
 open /Applications/WordTail.app
 ```
+
+</details>
 
 On first launch, grant **Accessibility** (and **Input Monitoring** if prompted) under **System Settings → Privacy & Security**. WordTail detects permission approval automatically within 1.5 seconds—no restart required. Optionally grant **Screen Recording** from the menu bar popover or **Preferences** to enable Automatic Sub-Pixel Baseline Lock; without it, WordTail falls back to built-in caret geometry.
 
