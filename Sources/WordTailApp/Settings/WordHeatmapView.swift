@@ -1,23 +1,40 @@
 import SwiftUI
 import WordTailCore
 
+enum WordHeatmapDisplayStyle: String, CaseIterable, Identifiable {
+    case cloud = "Cloud"
+    case tiles = "Tiles"
+
+    var id: String { rawValue }
+}
+
 struct WordHeatmapCard: View {
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("WordTailHeatmapTheme") private var heatmapThemeRaw: String = HeatmapTheme.indigo.rawValue
+    @AppStorage("WordTailHeatmapTheme") private var heatmapThemeRaw: String = HeatmapTheme.viridis.rawValue
+    @AppStorage("WordTailWordHeatmapStyle") private var displayStyleRaw: String = WordHeatmapDisplayStyle.cloud.rawValue
 
     let snapshot: WordHeatmapSnapshot
     @Binding var metric: WordHeatmapMetric
     @Binding var selectedBundleID: String?
     @Binding var hideCommonWords: Bool
     let isStaticShowcase: Bool
+    var showcaseThemeOverride: HeatmapTheme? = nil
+    var showcaseStyleOverride: WordHeatmapDisplayStyle? = nil
     let onPinWord: (String) -> Void
 
     @State private var hoveredEntry: WordHeatmapEntry?
     @State private var selectedWordID: String?
     @State private var showAppFilterPopover: Bool = false
+    @State private var layoutSeed: UInt64 = 0x574F_5244_5441_494C
 
     private var theme: HeatmapTheme {
-        HeatmapTheme(rawValue: heatmapThemeRaw) ?? .indigo
+        if let showcaseThemeOverride { return showcaseThemeOverride }
+        return HeatmapTheme(rawValue: heatmapThemeRaw) ?? .viridis
+    }
+
+    private var displayStyle: WordHeatmapDisplayStyle {
+        if let showcaseStyleOverride { return showcaseStyleOverride }
+        return WordHeatmapDisplayStyle(rawValue: displayStyleRaw) ?? .cloud
     }
 
     private var selectedEntry: WordHeatmapEntry? {
@@ -34,9 +51,21 @@ struct WordHeatmapCard: View {
                     emptyStateView
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        WordHeatmapFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
-                            ForEach(snapshot.entries) { entry in
-                                wordTile(entry)
+                        if displayStyle == .cloud {
+                            InteractiveWordCloudCanvas(
+                                entries: snapshot.entries,
+                                metric: snapshot.metric,
+                                theme: theme,
+                                seed: layoutSeed,
+                                hoveredEntry: $hoveredEntry,
+                                selectedWordID: $selectedWordID,
+                                isStaticShowcase: isStaticShowcase
+                            )
+                        } else {
+                            WordHeatmapFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                                ForEach(Array(snapshot.entries.prefix(28))) { entry in
+                                    wordTile(entry)
+                                }
                             }
                         }
 
@@ -52,7 +81,7 @@ struct WordHeatmapCard: View {
                             .padding(.top, 1)
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 11)
+                    .padding(.top, 10)
                     .padding(.bottom, 9)
                 }
             }
@@ -68,7 +97,7 @@ struct WordHeatmapCard: View {
     }
 
     private var headerRow: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 7) {
             LinearSectionHeader(title: "Word Heatmap")
 
             if let hovered = hoveredEntry {
@@ -85,7 +114,21 @@ struct WordHeatmapCard: View {
                     .truncationMode(.tail)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
+
+            LinearSegmentedChoices(
+                options: [
+                    ("Cloud", WordHeatmapDisplayStyle.cloud),
+                    ("Tiles", WordHeatmapDisplayStyle.tiles)
+                ],
+                selection: Binding(
+                    get: { displayStyle },
+                    set: {
+                        guard !isStaticShowcase else { return }
+                        displayStyleRaw = $0.rawValue
+                    }
+                )
+            )
 
             LinearSegmentedChoices(
                 options: WordHeatmapMetric.allCases.map { ($0.rawValue, $0) },
@@ -95,26 +138,6 @@ struct WordHeatmapCard: View {
             if metric.supportsAppFilter && !snapshot.availableApps.isEmpty {
                 appFilterButton
             }
-
-            HStack(spacing: 4) {
-                ForEach(HeatmapTheme.allCases) { item in
-                    Button {
-                        heatmapThemeRaw = item.rawValue
-                    } label: {
-                        Circle()
-                            .fill(item.color)
-                            .frame(width: 9.5, height: 9.5)
-                            .overlay(
-                                Circle()
-                                    .stroke(theme == item ? Color.primary.opacity(0.65) : Color.clear, lineWidth: 1.5)
-                                    .padding(-2)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(item.rawValue) theme")
-                }
-            }
-            .padding(.leading, 2)
         }
     }
 
@@ -136,7 +159,7 @@ struct WordHeatmapCard: View {
                     .foregroundStyle(.primary.opacity(0.85))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 108, alignment: .leading)
+                    .frame(maxWidth: 96, alignment: .leading)
                 if !isStaticShowcase {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 8.5, weight: .medium))
@@ -190,6 +213,7 @@ struct WordHeatmapCard: View {
         let isHovered = hoveredEntry?.id == entry.id
         let isSelected = selectedWordID == entry.id
         let badgeText = compactBadge(entry.heatValue, suffix: snapshot.metric == .charsSaved ? "c" : "")
+        let isDimmed = (hoveredEntry != nil && !isHovered) || (selectedWordID != nil && !isSelected && hoveredEntry == nil)
 
         Button {
             guard !isStaticShowcase else { return }
@@ -235,15 +259,18 @@ struct WordHeatmapCard: View {
                         lineWidth: (isHovered || isSelected) ? 1.5 : 1
                     )
             )
+            .opacity(isDimmed ? 0.62 : 1.0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { inside in
             guard !isStaticShowcase else { return }
-            if inside {
-                hoveredEntry = entry
-            } else if hoveredEntry?.id == entry.id {
-                hoveredEntry = nil
+            withAnimation(.easeOut(duration: 0.12)) {
+                if inside {
+                    hoveredEntry = entry
+                } else if hoveredEntry?.id == entry.id {
+                    hoveredEntry = nil
+                }
             }
         }
         .help(tooltipText(for: entry))
@@ -272,12 +299,25 @@ struct WordHeatmapCard: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                         ForEach(entry.topApps) { app in
-                            Text("\(app.displayName) \(formattedCount(app.count))")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(LinearUI.subtleFill(scheme), in: Capsule())
+                            let isActiveApp = (selectedBundleID == app.bundleID)
+                            Button {
+                                guard metric.supportsAppFilter else { return }
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    selectedBundleID = isActiveApp ? nil : app.bundleID
+                                }
+                            } label: {
+                                Text("\(app.displayName) \(formattedCount(app.count))")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(isActiveApp ? theme.color : .secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        isActiveApp ? theme.color.opacity(0.14) : LinearUI.subtleFill(scheme),
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(metric.supportsAppFilter ? "Filter Word Heatmap to \(app.displayName)" : "\(app.displayName): \(app.count) uses")
                         }
                     }
                 }
@@ -323,14 +363,56 @@ struct WordHeatmapCard: View {
                 .buttonStyle(.plain)
                 .help("Hide high-frequency English function words (the, and, for, that…)")
             } else {
-                Text("Top \(snapshot.entries.count) of \(snapshot.totalUniqueWords) words · Click any tile to inspect")
+                Text("Top \(snapshot.entries.count) of \(snapshot.totalUniqueWords) words · Click any word to inspect")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
             }
 
+            if displayStyle == .cloud && !isStaticShowcase {
+                Button {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                        layoutSeed &+= 0x9E37_79B9_7F4A_7C15
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9.5, weight: .medium))
+                        Text("Repack")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(LinearUI.subtleFill(scheme), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Shuffle and repack word cloud layout")
+            }
+
             Spacer()
 
+            HStack(spacing: 4) {
+                ForEach(HeatmapTheme.allCases) { item in
+                    Button {
+                        guard !isStaticShowcase else { return }
+                        heatmapThemeRaw = item.rawValue
+                    } label: {
+                        Circle()
+                            .fill(item.color)
+                            .frame(width: 8.5, height: 8.5)
+                            .overlay(
+                                Circle()
+                                    .stroke(theme == item ? Color.primary.opacity(0.65) : Color.clear, lineWidth: 1.5)
+                                    .padding(-1.8)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(item.rawValue) theme")
+                }
+            }
+
             HeatScaleLegend(theme: theme)
+                .padding(.leading, 4)
         }
     }
 
@@ -450,6 +532,174 @@ struct WordHeatmapCard: View {
 
     private func formattedCount(_ value: Int) -> String {
         Self.decimalFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+}
+
+// MARK: - Interactive Packed Word Cloud Canvas
+
+private final class WordCloudLayoutCache {
+    static let shared = WordCloudLayoutCache()
+    private let lock = NSLock()
+    private var entries: [(key: String, value: [PlacedCloudWord])] = []
+
+    func words(
+        for items: [WordHeatmapEntry],
+        canvasSize: CGSize,
+        seed: UInt64
+    ) -> [PlacedCloudWord] {
+        let roundedW = Int((canvasSize.width / 8.0).rounded()) * 8
+        let roundedH = Int(canvasSize.height.rounded())
+        var hasher = Hasher()
+        hasher.combine(roundedW)
+        hasher.combine(roundedH)
+        hasher.combine(seed)
+        for item in items {
+            hasher.combine(item.id)
+            hasher.combine(item.heatValue)
+        }
+        let key = "\(roundedW)x\(roundedH)-\(seed)-\(items.count)-\(hasher.finalize())"
+
+        lock.lock()
+        if let hit = entries.first(where: { $0.key == key }) {
+            lock.unlock()
+            return hit.value
+        }
+        lock.unlock()
+
+        let packed = WordCloudPacker.pack(
+            entries: items,
+            in: CGSize(width: CGFloat(max(120, roundedW)), height: CGFloat(max(80, roundedH))),
+            seed: seed
+        )
+
+        lock.lock()
+        entries.append((key, packed))
+        if entries.count > 12 {
+            entries.removeFirst(entries.count - 12)
+        }
+        lock.unlock()
+        return packed
+    }
+}
+
+private struct InteractiveWordCloudCanvas: View {
+    @Environment(\.colorScheme) private var scheme
+    let entries: [WordHeatmapEntry]
+    let metric: WordHeatmapMetric
+    let theme: HeatmapTheme
+    let seed: UInt64
+    @Binding var hoveredEntry: WordHeatmapEntry?
+    @Binding var selectedWordID: String?
+    let isStaticShowcase: Bool
+
+    private let canvasHeight: CGFloat = 226
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = CGSize(width: max(200, geo.size.width), height: canvasHeight)
+            let placed = WordCloudLayoutCache.shared.words(for: entries, canvasSize: size, seed: seed)
+            let activeFocusID = hoveredEntry?.id ?? selectedWordID
+
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard !isStaticShowcase, selectedWordID != nil else { return }
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            selectedWordID = nil
+                        }
+                    }
+
+                ForEach(placed) { item in
+                    let isHovered = hoveredEntry?.id == item.id
+                    let isSelected = selectedWordID == item.id
+                    let isFocused = isHovered || isSelected
+                    let isDimmed = (activeFocusID != nil && !isFocused)
+                    let textColor = theme.cloudTextColor(forIntensity: item.entry.intensity, scheme: scheme)
+
+                    Text(item.entry.word)
+                        .font(.system(size: item.fontSize, weight: item.isBold ? .bold : .semibold))
+                        .foregroundStyle(textColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, isFocused ? 5 : 1)
+                        .padding(.vertical, isFocused ? 2 : 0)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isFocused ? textColor.opacity(scheme == .dark ? 0.22 : 0.12) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(isSelected ? textColor.opacity(0.65) : (isHovered ? textColor.opacity(0.38) : Color.clear), lineWidth: 1.2)
+                        )
+                        .rotationEffect(item.isVertical ? .degrees(-90) : .zero)
+                        .scaleEffect(isHovered ? 1.09 : (isSelected ? 1.04 : 1.0))
+                        .opacity(isDimmed ? 0.30 : 1.0)
+                        .position(x: item.frame.midX, y: item.frame.midY)
+                        .zIndex(isHovered ? 20 : (isSelected ? 10 : 1))
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            guard !isStaticShowcase else { return }
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                if inside {
+                                    hoveredEntry = item.entry
+                                } else if hoveredEntry?.id == item.id {
+                                    hoveredEntry = nil
+                                }
+                            }
+                        }
+                        .onTapGesture {
+                            guard !isStaticShowcase else { return }
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                selectedWordID = (selectedWordID == item.id) ? nil : item.id
+                            }
+                        }
+                }
+
+                if let hovered = hoveredEntry,
+                   !isStaticShowcase,
+                   let item = placed.first(where: { $0.id == hovered.id }) {
+                    floatingHoverPill(for: item, in: size)
+                        .zIndex(30)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+            .frame(width: size.width, height: canvasHeight)
+        }
+        .frame(height: canvasHeight)
+    }
+
+    private func floatingHoverPill(for item: PlacedCloudWord, in size: CGSize) -> some View {
+        let metricText: String = {
+            switch metric {
+            case .allWords: return "\(item.entry.totalUses)×"
+            case .tabAccepted: return "\(item.entry.tabAccepts) Tabs"
+            case .charsSaved: return "\(item.entry.charsSaved)c saved"
+            }
+        }()
+        let pct = String(format: "%.1f%%", item.entry.sharePercent)
+        let preferredY = item.frame.minY > 30 ? item.frame.minY - 16 : min(size.height - 16, item.frame.maxY + 16)
+        let clampedX = min(max(76, item.frame.midX), size.width - 76)
+
+        return HStack(spacing: 5) {
+            Text(item.entry.word)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.primary)
+            Text("\(metricText) · \(pct)")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(theme.color)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(LinearUI.cardBg(scheme).opacity(0.96), in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(theme.color.opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.14), radius: 6, x: 0, y: 2)
+        .position(x: clampedX, y: preferredY)
     }
 }
 

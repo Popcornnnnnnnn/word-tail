@@ -229,21 +229,28 @@ enum ShowcaseExporter {
             ],
             appVocabulary: [
                 "com.openai.codex": [
-                    "implementation": 38, "architecture": 29, "typescript": 27, "idempotent": 22,
-                    "asynchronous": 19, "verification": 18, "concurrency": 16, "regression": 15,
-                    "benchmark": 14, "deterministic": 13, "refactor": 12, "snapshot": 11,
-                    "workflow": 11, "repository": 10, "calibration": 9, "baseline": 9,
+                    "implementation": 64, "architecture": 52, "typescript": 44, "idempotent": 38,
+                    "asynchronous": 34, "verification": 31, "concurrency": 28, "regression": 26,
+                    "benchmark": 24, "deterministic": 22, "refactor": 20, "snapshot": 19,
+                    "workflow": 18, "repository": 17, "calibration": 16, "baseline": 15,
+                    "protocol": 14, "invariant": 13, "migration": 12, "scheduler": 12,
+                    "telemetry": 11, "latency": 11, "pipeline": 10, "sandbox": 10,
+                    "metadata": 9, "endpoint": 9, "caching": 8, "fixture": 8,
                     "the": 140, "and": 98, "that": 72, "with": 65
                 ],
                 "com.google.Chrome": [
-                    "quantitative": 26, "deployment": 21, "telemetry": 18, "kubernetes": 15,
-                    "throughput": 14, "infrastructure": 13, "observability": 11, "implementation": 10,
-                    "architecture": 9, "checkpoint": 9, "completion": 8, "serialization": 7,
+                    "quantitative": 48, "deployment": 36, "telemetry": 28, "kubernetes": 25,
+                    "throughput": 23, "infrastructure": 21, "observability": 19, "implementation": 18,
+                    "architecture": 14, "checkpoint": 14, "completion": 13, "serialization": 12,
+                    "heuristic": 11, "alignment": 10, "streaming": 9, "partition": 9,
+                    "backpressure": 8, "consensus": 8, "sharding": 7, "rollout": 7,
+                    "canary": 6, "webhook": 6, "metrics": 6, "payload": 5,
                     "the": 85, "for": 61
                 ],
                 "com.apple.Notes": [
-                    "calibration": 12, "alignment": 11, "heuristic": 10, "quantitative": 8,
-                    "benchmark": 7, "baseline": 6, "workflow": 5
+                    "calibration": 16, "alignment": 14, "heuristic": 12, "quantitative": 10,
+                    "benchmark": 9, "baseline": 8, "workflow": 7, "roadmap": 7,
+                    "milestone": 6, "prototype": 6, "summary": 5, "review": 5
                 ]
             ],
             customWords: ["typescript", "wordtail"],
@@ -264,7 +271,7 @@ enum ShowcaseExporter {
             ],
             metric: .allWords,
             hideCommonWords: true,
-            limit: 23
+            limit: 52
         )
         let insightsVM = SettingsViewModel(
             showcaseSection: .insights,

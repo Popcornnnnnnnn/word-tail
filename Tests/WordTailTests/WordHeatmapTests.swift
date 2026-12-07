@@ -214,4 +214,130 @@ final class WordHeatmapTests: XCTestCase {
         XCTAssertEqual(snapshot.entries[1].charsSaved, 20) // 5 local + 15 remote
         XCTAssertTrue(snapshot.entries[1].isCustom)
     }
+
+    func testWordCloudPackerProducesNonOverlappingBoundedLayoutAndHonorsSeed() {
+        let usage = WordUsageSnapshot(
+            acceptedCounts: [:],
+            appVocabulary: [
+                "com.openai.codex": [
+                    "implementation": 60, "architecture": 48, "quantitative": 40, "typescript": 35,
+                    "idempotent": 30, "asynchronous": 26, "verification": 22, "concurrency": 20,
+                    "benchmark": 18, "deterministic": 16, "refactor": 14, "snapshot": 12,
+                    "workflow": 11, "calibration": 10, "baseline": 9, "telemetry": 8,
+                    "pipeline": 7, "sandbox": 6, "webhook": 5, "canary": 4
+                ]
+            ]
+        )
+        let snapshot = WordHeatmapBuilder.build(
+            usageSnapshot: usage,
+            savedByWord: [:],
+            metric: .allWords,
+            hideCommonWords: true,
+            limit: 40
+        )
+
+        let canvas = CGSize(width: 680, height: 226)
+        let placedA = WordCloudPacker.pack(entries: snapshot.entries, in: canvas, seed: 101)
+        let placedB = WordCloudPacker.pack(entries: snapshot.entries, in: canvas, seed: 202)
+
+        XCTAssertGreaterThanOrEqual(placedA.count, 16)
+        XCTAssertEqual(placedA, WordCloudPacker.pack(entries: snapshot.entries, in: canvas, seed: 101))
+        XCTAssertNotEqual(placedA.map(\.frame), placedB.map(\.frame))
+
+        let bounds = CGRect(origin: .zero, size: canvas)
+        for i in 0..<placedA.count {
+            XCTAssertTrue(bounds.contains(placedA[i].frame), "Word \(placedA[i].entry.word) escaped canvas bounds")
+            for j in (i + 1)..<placedA.count {
+                XCTAssertFalse(
+                    placedA[i].frame.intersects(placedA[j].frame),
+                    "Overlap detected between \(placedA[i].entry.word) and \(placedA[j].entry.word)"
+                )
+            }
+        }
+
+        if let first = placedA.first, let last = placedA.last {
+            XCTAssertGreaterThan(first.fontSize, last.fontSize)
+        }
+    }
+
+    func testKeyStatsAnomalyFilterSanitizesAbnormalClickSpikeWhilePreservingValidKeysAndStreak() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wordtail-anomaly-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.timeZone = TimeZone.current
+        let refDate = df.date(from: "2026-05-20")!
+
+        // Build an archive with 10 normal days plus the exact abnormal spike day (2026-05-19: 4,312 keys, 618,089 clicks)
+        let json = """
+        {
+          "version": 1,
+          "history": {
+            "2026-05-11": { "keyPresses": 5200, "leftClicks": 1100, "rightClicks": 120 },
+            "2026-05-12": { "keyPresses": 6100, "leftClicks": 1400, "rightClicks": 150 },
+            "2026-05-13": { "keyPresses": 4800, "leftClicks": 980, "rightClicks": 110 },
+            "2026-05-14": { "keyPresses": 7300, "leftClicks": 1650, "rightClicks": 180 },
+            "2026-05-15": { "keyPresses": 5900, "leftClicks": 1200, "rightClicks": 90 },
+            "2026-05-16": { "keyPresses": 3200, "leftClicks": 700, "rightClicks": 80 },
+            "2026-05-17": { "keyPresses": 4100, "leftClicks": 820, "rightClicks": 70 },
+            "2026-05-18": { "keyPresses": 8400, "leftClicks": 1900, "rightClicks": 210 },
+            "2026-05-19": {
+              "keyPresses": 4312,
+              "leftClicks": 618000,
+              "rightClicks": 89,
+              "peakCPS": 420,
+              "appStats": {
+                "com.google.Chrome": {
+                  "bundleId": "com.google.Chrome",
+                  "displayName": "Google Chrome",
+                  "keyPresses": 4312,
+                  "leftClicks": 618000,
+                  "rightClicks": 89
+                }
+              }
+            },
+            "2026-05-20": { "keyPresses": 6400, "leftClicks": 1500, "rightClicks": 140 }
+          }
+        }
+        """
+
+        let store = KeyStatsStore(
+            fileURL: tmpDir.appendingPathComponent("key_stats.json"),
+            nowProvider: { refDate }
+        )
+        _ = try store.importJSONData(Data(json.utf8), merge: true)
+
+        let allTime = store.snapshot(for: .allTime, deviceScope: .allDevices)
+        // Abnormal 618,089 clicks excluded from totals, peakCPS, and app stats
+        XCTAssertLessThan(allTime.totalClicks, 20_000)
+        XCTAssertEqual(allTime.peakCPS, 0)
+        XCTAssertEqual(allTime.filteredAnomalyDays, 1)
+        // Valid 4,312 keys on 2026-05-19 and 10-day streak are completely preserved!
+        XCTAssertEqual(allTime.currentStreakDays, 10)
+        XCTAssertEqual(allTime.totalKeyPresses, 55_712)
+
+        let anomalyCalDay = allTime.calendarDays.first { $0.dateKey == "2026-05-19" }
+        XCTAssertEqual(anomalyCalDay?.keyPresses, 4312)
+        XCTAssertEqual(anomalyCalDay?.clicks, 0)
+        XCTAssertEqual(anomalyCalDay?.filteredAbnormalClicks, 618_089)
+
+        let chrome = allTime.topApps.first { $0.bundleID == "com.google.Chrome" }
+        XCTAssertEqual(chrome?.keyPresses, 4312)
+        XCTAssertEqual(chrome?.clicks, 0)
+    }
+
+    func testRobustHeatmapScaleCapPreventsSingleOutlierFromFlatteningCalendar() {
+        var days: [CalendarActivityDay] = (1...20).map { idx in
+            CalendarActivityDay(dateKey: String(format: "2026-05-%02d", idx), keyPresses: 3000 + idx * 100, clicks: 800)
+        }
+        // Add one unusually large legitimate crunch day
+        days.append(CalendarActivityDay(dateKey: "2026-05-21", keyPresses: 45_000, clicks: 8000))
+
+        let cap = KeyStatsAnomalyFilter.robustHeatmapScaleCap(for: days)
+        XCTAssertLessThan(cap, 10_000)
+        XCTAssertGreaterThanOrEqual(cap, 5000)
+    }
 }

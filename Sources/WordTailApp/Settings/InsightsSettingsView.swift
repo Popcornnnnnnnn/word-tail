@@ -76,6 +76,8 @@ struct InsightsSettingsView: View {
                 selectedBundleID: $vm.wordHeatmapSelectedBundleID,
                 hideCommonWords: $vm.wordHeatmapHideCommonWords,
                 isStaticShowcase: vm.isStaticShowcase,
+                showcaseThemeOverride: vm.isStaticShowcase ? .viridis : nil,
+                showcaseStyleOverride: vm.isStaticShowcase ? .cloud : nil,
                 onPinWord: { vm.pinWordFromHeatmap($0) }
             )
 

@@ -602,7 +602,8 @@ final class SettingsViewModel: ObservableObject {
             appDisplayNames: appDisplayNameCache,
             metric: wordHeatmapMetric,
             selectedBundleID: wordHeatmapSelectedBundleID,
-            hideCommonWords: wordHeatmapHideCommonWords
+            hideCommonWords: wordHeatmapHideCommonWords,
+            limit: 56
         )
     }
 

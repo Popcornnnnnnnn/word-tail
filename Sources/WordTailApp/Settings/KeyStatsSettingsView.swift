@@ -4,6 +4,7 @@ import WordTailCore
 enum HeatmapTheme: String, CaseIterable, Identifiable {
     case indigo = "Indigo"
     case blue = "Blue"
+    case viridis = "Viridis"
     case warm = "Warm"
     case spectrum = "Spectrum"
     case green = "Green"
@@ -16,6 +17,7 @@ enum HeatmapTheme: String, CaseIterable, Identifiable {
         switch self {
         case .indigo: return LinearUI.accent
         case .blue: return Color(red: 0.14, green: 0.49, blue: 0.92)
+        case .viridis: return Color(red: 0.18, green: 0.56, blue: 0.55)
         case .warm: return Color(red: 0.92, green: 0.32, blue: 0.14)
         case .spectrum: return Color(red: 0.92, green: 0.28, blue: 0.22)
         case .green: return Color(red: 0.16, green: 0.66, blue: 0.35)
@@ -30,6 +32,8 @@ enum HeatmapTheme: String, CaseIterable, Identifiable {
             return [(0.74, 0.77, 0.98), (0.37, 0.42, 0.89), (0.24, 0.27, 0.72)]
         case .blue:
             return [(0.68, 0.85, 0.99), (0.14, 0.49, 0.92), (0.04, 0.30, 0.72)]
+        case .viridis:
+            return [(0.80, 0.84, 0.24), (0.26, 0.70, 0.45), (0.14, 0.52, 0.56), (0.23, 0.32, 0.55), (0.27, 0.11, 0.41)]
         case .warm:
             return [(0.99, 0.84, 0.42), (0.96, 0.52, 0.16), (0.85, 0.18, 0.16)]
         case .spectrum:
@@ -41,6 +45,49 @@ enum HeatmapTheme: String, CaseIterable, Identifiable {
         case .rose:
             return [(0.98, 0.76, 0.84), (0.86, 0.24, 0.46), (0.64, 0.10, 0.30)]
         }
+    }
+
+    private var cloudTextStops: [(r: Double, g: Double, b: Double)] {
+        switch self {
+        case .viridis:
+            // Classic Viridis-inspired multi-hue ramp tuned for crisp text legibility on cards
+            return [(0.64, 0.67, 0.12), (0.20, 0.64, 0.38), (0.11, 0.50, 0.54), (0.20, 0.33, 0.58), (0.28, 0.10, 0.44)]
+        case .spectrum:
+            return [(0.16, 0.48, 0.84), (0.12, 0.58, 0.52), (0.80, 0.52, 0.08), (0.82, 0.18, 0.18)]
+        case .indigo:
+            return [(0.45, 0.49, 0.78), (0.33, 0.38, 0.84), (0.21, 0.22, 0.64)]
+        case .blue:
+            return [(0.34, 0.56, 0.80), (0.12, 0.46, 0.86), (0.04, 0.26, 0.64)]
+        case .warm:
+            return [(0.78, 0.52, 0.14), (0.86, 0.38, 0.10), (0.76, 0.14, 0.14)]
+        case .green:
+            return [(0.32, 0.62, 0.42), (0.14, 0.56, 0.30), (0.06, 0.38, 0.18)]
+        case .teal:
+            return [(0.24, 0.58, 0.60), (0.07, 0.52, 0.56), (0.03, 0.36, 0.42)]
+        case .rose:
+            return [(0.74, 0.38, 0.52), (0.80, 0.20, 0.42), (0.58, 0.08, 0.26)]
+        }
+    }
+
+    func cloudTextColor(forIntensity t: Double, scheme: ColorScheme) -> Color {
+        let clamped = max(0.0, min(1.0, t))
+        let list = cloudTextStops
+        let scaled = clamped * Double(list.count - 1)
+        let idx = min(list.count - 2, max(0, Int(floor(scaled))))
+        let localT = scaled - Double(idx)
+        let a = list[idx]
+        let b = list[idx + 1]
+        var r = a.r + (b.r - a.r) * localT
+        var g = a.g + (b.g - a.g) * localT
+        var bl = a.b + (b.b - a.b) * localT
+        if scheme == .dark {
+            // Lift dark-mode text luminance so deep violets and navies read clearly on charcoal cards.
+            let lift = 0.32 + 0.16 * (1.0 - clamped)
+            r = r + (1.0 - r) * lift
+            g = g + (1.0 - g) * lift
+            bl = bl + (1.0 - bl) * lift
+        }
+        return Color(red: r, green: g, blue: bl)
     }
 
     func rgb(forIntensity t: Double, scheme: ColorScheme) -> (r: Double, g: Double, b: Double) {
@@ -195,6 +242,7 @@ struct KeyStatsSettingsView: View {
                 maxDailyKeys: ks.maxDailyKeys,
                 currentStreak: ks.currentStreakDays,
                 longestStreak: ks.longestStreakDays,
+                filteredAnomalyDays: ks.filteredAnomalyDays,
                 theme: theme,
                 hasData: ks.totalKeyPresses > 0 || ks.totalClicks > 0,
                 onResetToday: { vm.resetTodayKeyStats() },
@@ -1983,6 +2031,7 @@ private struct ActivityCalendarCard: View {
     let maxDailyKeys: Int
     let currentStreak: Int
     let longestStreak: Int
+    let filteredAnomalyDays: Int
     let theme: HeatmapTheme
     let hasData: Bool
     let onResetToday: () -> Void
@@ -1991,11 +2040,23 @@ private struct ActivityCalendarCard: View {
     @State private var hoveredDay: CalendarActivityDay?
     @State private var showResetPopover: Bool = false
 
+    private func dayReadout(_ day: CalendarActivityDay) -> String {
+        var base = "\(day.dateKey) · \(formattedInt(day.keyPresses)) keys · \(formattedInt(day.clicks)) clicks"
+        if day.filteredAbnormalClicks > 0 && day.filteredAbnormalKeys > 0 {
+            base += " (abnormal spike filtered)"
+        } else if day.filteredAbnormalClicks > 0 {
+            base += " (\(formattedInt(day.filteredAbnormalClicks)) abnormal clicks filtered)"
+        } else if day.filteredAbnormalKeys > 0 {
+            base += " (\(formattedInt(day.filteredAbnormalKeys)) abnormal keys filtered)"
+        }
+        return base
+    }
+
     var body: some View {
         let weeks = stride(from: 0, to: days.count, by: 7).map { start in
             Array(days[start..<min(start + 7, days.count)])
         }
-        let maxActions = max(50, days.map(\.totalActions).max() ?? 50)
+        let scaleCap = KeyStatsAnomalyFilter.robustHeatmapScaleCap(for: days)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
@@ -2005,9 +2066,10 @@ private struct ActivityCalendarCard: View {
                 )
                 Spacer()
                 if let hovered = hoveredDay {
-                    Text("\(hovered.dateKey) · \(formattedInt(hovered.keyPresses)) keys · \(formattedInt(hovered.clicks)) clicks")
+                    Text(dayReadout(hovered))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(theme.color)
+                        .lineLimit(1)
                 }
                 if hasData {
                     LinearIconButton(
@@ -2079,7 +2141,7 @@ private struct ActivityCalendarCard: View {
                                     ForEach(Array(visibleWeeks.enumerated()), id: \.offset) { _, week in
                                         VStack(spacing: spacing) {
                                             ForEach(week) { day in
-                                                let ratio = Double(day.totalActions) / Double(maxActions)
+                                                let ratio = min(1.0, Double(day.totalActions) / Double(scaleCap))
                                                 let alpha = day.totalActions == 0 ? 0.0 : min(0.95, max(0.22, sqrt(ratio)))
                                                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                                                     .fill(day.totalActions == 0 ? LinearUI.subtleFill(scheme) : theme.color.opacity(alpha))
@@ -2096,7 +2158,7 @@ private struct ActivityCalendarCard: View {
                                                             hoveredDay = nil
                                                         }
                                                     }
-                                                    .help("\(day.dateKey): \(formattedInt(day.keyPresses)) keys · \(formattedInt(day.clicks)) clicks")
+                                                    .help(dayReadout(day))
                                             }
                                         }
                                     }
@@ -2107,7 +2169,11 @@ private struct ActivityCalendarCard: View {
                     .frame(height: 102)
 
                     HStack {
-                        Text("Past \(min(53, weeks.count)) weeks")
+                        Text(
+                            filteredAnomalyDays > 0
+                                ? "Past \(min(53, weeks.count)) weeks · \(filteredAnomalyDays) abnormal day\(filteredAnomalyDays == 1 ? "" : "s") sanitized"
+                                : "Past \(min(53, weeks.count)) weeks"
+                        )
                             .font(.system(size: 9.5))
                             .foregroundStyle(.tertiary)
                         Spacer()

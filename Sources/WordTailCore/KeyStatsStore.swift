@@ -251,13 +251,24 @@ public struct CalendarActivityDay: Identifiable, Equatable {
     public let dateKey: String
     public let keyPresses: Int
     public let clicks: Int
+    public let filteredAbnormalClicks: Int
+    public let filteredAbnormalKeys: Int
 
     public var totalActions: Int { keyPresses + clicks }
+    public var hadFilteredAnomaly: Bool { filteredAbnormalClicks > 0 || filteredAbnormalKeys > 0 }
 
-    public init(dateKey: String, keyPresses: Int, clicks: Int) {
+    public init(
+        dateKey: String,
+        keyPresses: Int,
+        clicks: Int,
+        filteredAbnormalClicks: Int = 0,
+        filteredAbnormalKeys: Int = 0
+    ) {
         self.dateKey = dateKey
         self.keyPresses = keyPresses
         self.clicks = clicks
+        self.filteredAbnormalClicks = filteredAbnormalClicks
+        self.filteredAbnormalKeys = filteredAbnormalKeys
     }
 }
 
@@ -304,6 +315,7 @@ public struct KeyStatsAggregateSnapshot: Equatable {
     public let hourlyClicks: [Int]
     public let dailyTrend: [DailyActivityPoint]
     public let calendarDays: [CalendarActivityDay]
+    public let filteredAnomalyDays: Int
 
     public init(
         range: StatsTimeRange = .today,
@@ -343,7 +355,8 @@ public struct KeyStatsAggregateSnapshot: Equatable {
         hourlyKeys: [Int] = Array(repeating: 0, count: 24),
         hourlyClicks: [Int] = Array(repeating: 0, count: 24),
         dailyTrend: [DailyActivityPoint] = [],
-        calendarDays: [CalendarActivityDay] = []
+        calendarDays: [CalendarActivityDay] = [],
+        filteredAnomalyDays: Int = 0
     ) {
         self.range = range
         self.deviceScope = deviceScope
@@ -383,6 +396,7 @@ public struct KeyStatsAggregateSnapshot: Equatable {
         self.hourlyClicks = hourlyClicks
         self.dailyTrend = dailyTrend
         self.calendarDays = calendarDays
+        self.filteredAnomalyDays = filteredAnomalyDays
     }
 
     public var marathonsEquivalent: Double {
@@ -1029,14 +1043,38 @@ public final class KeyStatsStore {
             var buckets: [HourlyTrendBucket] = []
             buckets.reserveCapacity(24)
 
+            let allScopeDays = allKnownDayKeysLocked(scope: .allDevices).compactMap { mergedDayLocked(forKey: $0, scope: .allDevices) }
+            let syncedBaseline = KeyStatsAnomalyBaseline(days: allScopeDays)
+            let localBaseline = KeyStatsAnomalyBaseline(days: Array(days.values))
+
             if recent24Hours {
                 let comps = cal.dateComponents([.year, .month, .day, .hour], from: nowDate)
                 let currentHourStart = cal.date(from: comps) ?? nowDate
+                var sanitizedSyncedCache: [String: DailyKeyStatsRecord] = [:]
+                var sanitizedLocalCache: [String: DailyKeyStatsRecord] = [:]
                 for offset in -23...0 {
                     let slotDate = cal.date(byAdding: .hour, value: offset, to: currentHourStart) ?? currentHourStart
                     let (dKey, h) = Self.dayKeyAndHour(for: slotDate, calendar: cal)
-                    let synced = mergedDayLocked(forKey: dKey, scope: .allDevices)
-                    let local = days[dKey]
+                    let synced: DailyKeyStatsRecord?
+                    if let cached = sanitizedSyncedCache[dKey] {
+                        synced = cached
+                    } else if let raw = mergedDayLocked(forKey: dKey, scope: .allDevices) {
+                        let clean = KeyStatsAnomalyFilter.sanitizeDay(raw, baseline: syncedBaseline).record
+                        sanitizedSyncedCache[dKey] = clean
+                        synced = clean
+                    } else {
+                        synced = nil
+                    }
+                    let local: DailyKeyStatsRecord?
+                    if let cached = sanitizedLocalCache[dKey] {
+                        local = cached
+                    } else if let raw = days[dKey] {
+                        let clean = KeyStatsAnomalyFilter.sanitizeDay(raw, baseline: localBaseline).record
+                        sanitizedLocalCache[dKey] = clean
+                        local = clean
+                    } else {
+                        local = nil
+                    }
                     let sKeys = (h >= 0 && h < (synced?.hourlyKeys.count ?? 0)) ? (synced?.hourlyKeys[h] ?? 0) : 0
                     let lKeys = (h >= 0 && h < (local?.hourlyKeys.count ?? 0)) ? (local?.hourlyKeys[h] ?? 0) : 0
                     let sClicks = (h >= 0 && h < (synced?.hourlyClicks.count ?? 0)) ? (synced?.hourlyClicks[h] ?? 0) : 0
@@ -1061,8 +1099,12 @@ public final class KeyStatsStore {
                 }
             } else {
                 let (dKey, _) = Self.dayKeyAndHour(for: date, calendar: cal)
-                let synced = mergedDayLocked(forKey: dKey, scope: .allDevices)
-                let local = days[dKey]
+                let synced = mergedDayLocked(forKey: dKey, scope: .allDevices).map {
+                    KeyStatsAnomalyFilter.sanitizeDay($0, baseline: syncedBaseline).record
+                }
+                let local = days[dKey].map {
+                    KeyStatsAnomalyFilter.sanitizeDay($0, baseline: localBaseline).record
+                }
                 for h in 0..<24 {
                     let sKeys = h < (synced?.hourlyKeys.count ?? 0) ? (synced?.hourlyKeys[h] ?? 0) : 0
                     let lKeys = h < (local?.hourlyKeys.count ?? 0) ? (local?.hourlyKeys[h] ?? 0) : 0
@@ -1179,8 +1221,24 @@ public final class KeyStatsStore {
         var hourlyClicks = Array(repeating: 0, count: 24)
         var mergedApps: [String: AppActivityRecord] = [:]
 
+        let allKnownKeys = allKnownDayKeysLocked(scope: deviceScope)
+        var rawDaysByKey: [String: DailyKeyStatsRecord] = [:]
+        rawDaysByKey.reserveCapacity(allKnownKeys.count)
+        for key in allKnownKeys {
+            if let rec = mergedDayLocked(forKey: key, scope: deviceScope) {
+                rawDaysByKey[key] = rec
+            }
+        }
+        let anomalyBaseline = KeyStatsAnomalyBaseline(days: Array(rawDaysByKey.values))
+        var sanitizedByKey: [String: SanitizedDailyKeyStats] = [:]
+        sanitizedByKey.reserveCapacity(rawDaysByKey.count)
+        for (key, rec) in rawDaysByKey {
+            sanitizedByKey[key] = KeyStatsAnomalyFilter.sanitizeDay(rec, baseline: anomalyBaseline)
+        }
+
         for key in includedKeys {
-            guard let day = mergedDayLocked(forKey: key, scope: deviceScope) else { continue }
+            guard let sanitized = sanitizedByKey[key] else { continue }
+            let day = sanitized.record
             if day.keyPresses > 0 || day.totalClicks > 0 {
                 activeDays += 1
                 if let parsed = df.date(from: key) {
@@ -1290,9 +1348,9 @@ public final class KeyStatsStore {
                 )
             }
 
-        let allScopeKeys = allKnownDayKeysLocked(scope: deviceScope)
+        let allScopeKeys = allKnownKeys
             .filter {
-                guard let d = mergedDayLocked(forKey: $0, scope: deviceScope) else { return false }
+                guard let d = sanitizedByKey[$0]?.record else { return false }
                 return d.keyPresses > 0 || d.totalClicks > 0
             }
             .sorted()
@@ -1327,7 +1385,7 @@ public final class KeyStatsStore {
             }
         }
         let dailyTrendPoints = trendKeys.map { k in
-            let rec = mergedDayLocked(forKey: k, scope: deviceScope)
+            let rec = sanitizedByKey[k]?.record
             return DailyActivityPoint(
                 dateKey: k,
                 keyPresses: rec?.keyPresses ?? 0,
@@ -1341,15 +1399,22 @@ public final class KeyStatsStore {
         let todayWeekday = cal.component(.weekday, from: startOfToday)
         let calendarStartOffset = -(52 * 7 + max(0, todayWeekday - 1))
         var calDays: [CalendarActivityDay] = []
+        var filteredAnomalyDayCount = 0
         calDays.reserveCapacity(abs(calendarStartOffset) + 1)
         for offset in stride(from: calendarStartOffset, through: 0, by: 1) {
             if let d = cal.date(byAdding: .day, value: offset, to: startOfToday) {
                 let (k, _) = Self.dayKeyAndHour(for: d)
-                let rec = mergedDayLocked(forKey: k, scope: deviceScope)
+                let sanitized = sanitizedByKey[k]
+                let rec = sanitized?.record
+                if sanitized?.hadAnyAnomaly == true {
+                    filteredAnomalyDayCount += 1
+                }
                 calDays.append(CalendarActivityDay(
                     dateKey: k,
                     keyPresses: rec?.keyPresses ?? 0,
-                    clicks: rec?.totalClicks ?? 0
+                    clicks: rec?.totalClicks ?? 0,
+                    filteredAbnormalClicks: sanitized?.filteredAbnormalClicks ?? 0,
+                    filteredAbnormalKeys: sanitized?.filteredAbnormalKeys ?? 0
                 ))
             }
         }
@@ -1399,7 +1464,8 @@ public final class KeyStatsStore {
             hourlyKeys: hourlyKeys,
             hourlyClicks: hourlyClicks,
             dailyTrend: dailyTrendPoints,
-            calendarDays: calDays
+            calendarDays: calDays,
+            filteredAnomalyDays: filteredAnomalyDayCount
         )
     }
 
