@@ -1815,9 +1815,11 @@ public final class KeyStatsStore {
         }
     }
 
+    private static let diskFlushIntervalSeconds: TimeInterval = 120.0
+
     private func markDirtyAndMaybeFlushLocked(nowTs: TimeInterval) {
         isDirty = true
-        if nowTs - lastDiskFlushTime >= 2.5 {
+        if nowTs - lastDiskFlushTime >= Self.diskFlushIntervalSeconds {
             flushSynchronouslyLocked(nowTs: nowTs)
         }
     }

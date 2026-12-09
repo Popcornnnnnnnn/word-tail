@@ -190,6 +190,9 @@ public final class TypingHabitTracker {
     private var lastBurstKeyTime: TimeInterval?
     private var burstChars: Int = 0
     private var keystrokesSinceFlush: Int = 0
+    private var isPersistDirty: Bool = false
+    private var lastPersistTime: TimeInterval = 0
+    private static let diskFlushIntervalSeconds: TimeInterval = 60.0
 
     public init(
         fileURL: URL? = nil,
@@ -492,12 +495,19 @@ public final class TypingHabitTracker {
             keystrokesSinceFlush += 1
             if completedOutcome != nil || keystrokesSinceFlush >= 25 {
                 keystrokesSinceFlush = 0
+                isPersistDirty = true
                 if persistAsync {
-                    let snapshot = state
-                    queue.async { [weak self] in
-                        self?.writeSnapshot(snapshot)
+                    if now - lastPersistTime >= Self.diskFlushIntervalSeconds {
+                        lastPersistTime = now
+                        isPersistDirty = false
+                        let snapshot = state
+                        queue.async { [weak self] in
+                            self?.writeSnapshot(snapshot)
+                        }
                     }
                 } else {
+                    lastPersistTime = now
+                    isPersistDirty = false
                     persistLocked()
                 }
             }
@@ -801,6 +811,15 @@ public final class TypingHabitTracker {
     private func pruneTopDictionary(_ dict: inout [String: Int], limit: Int) {
         let top = dict.sorted { $0.value > $1.value }.prefix(limit)
         dict = Dictionary(uniqueKeysWithValues: top.map { ($0.key, $0.value) })
+    }
+
+    public func flushNow() {
+        queue.sync {
+            guard isPersistDirty else { return }
+            lastPersistTime = nowProvider().timeIntervalSince1970
+            isPersistDirty = false
+            persistLocked()
+        }
     }
 
     private func persistLocked() {

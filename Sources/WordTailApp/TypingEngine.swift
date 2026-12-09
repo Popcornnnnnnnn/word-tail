@@ -364,6 +364,7 @@ final class TypingEngine {
 
     func flushAllTelemetry() {
         keyStatsStore.flushNow()
+        habitTracker.flushNow()
         if syncEngine.statusSnapshot().isEnabled {
             _ = syncEngine.syncNow()
         }
@@ -697,6 +698,7 @@ final class TypingEngine {
         dismissOverlay(clearBuffer: true)
         teardownOverlayDriftMonitor()
         keyStatsStore.flushNow()
+        habitTracker.flushNow()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
