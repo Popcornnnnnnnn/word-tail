@@ -24,7 +24,7 @@ Checks two TLA+ models covering WordTail's highest-risk stateful subsystems:
     Sources/WordTailCore/ObviousTypoCorrector.swift
   ```
 
-If covered files changed after `sync_commit`, follow the installed `maintain-formal-verification-skill` before interpreting a pass. Only move `sync_commit` forward after confirming both TLA+ models describe `HEAD` and pass a mutation check.
+If covered files changed after `sync_commit`, follow the `maintain-formal-verification-skill` if installed, otherwise realign the models with the changed code by hand, before interpreting a pass. Only move `sync_commit` forward after confirming both TLA+ models describe `HEAD` and pass a mutation check.
 
 ## Verified Properties (Invariants)
 
@@ -67,7 +67,7 @@ Run both specs with the installed `statechart` skill (writing output to fresh fo
    - View: `formal/wordtail-mute-view.mjs`
    - Output: `/tmp/wordtail-statechart-mute-<run>`
 
-*Contributor fallback (without the `statechart` skill):* run standard TLC (`java -cp tla2tools.jar tlc2.TLC -config formal/WordTailTyping.cfg formal/WordTailTyping.tla` and similarly for `WordTailMute`).
+*Contributor fallback (without the `statechart` skill):* run `java -cp "$TLA2TOOLS" tlc2.TLC -workers 1 -metadir "$(mktemp -d)" -config formal/WordTailTyping.cfg formal/WordTailTyping.tla` from the repo root, and the same for `WordTailMute`. Use a JDK's `java` (the macOS stub is not one) and set `TLA2TOOLS` to a local TLC 2.19 `tla2tools.jar`.
 
 ## Interpreting Results & Upkeep Rules
 
