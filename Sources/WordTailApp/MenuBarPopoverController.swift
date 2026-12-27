@@ -1456,40 +1456,7 @@ private struct PopoverLinearSegmentBar<Option: Hashable>: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { offset, item in
-                let isSelected = (item.value == selection)
-                let isHovered = (hoveredOffset == offset)
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        selection = item.value
-                    }
-                } label: {
-                    Text(item.label)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.primary : (isHovered ? Color.primary.opacity(0.85) : Color.secondary))
-                        .lineLimit(1)
-                        .padding(.horizontal, expandsEvenly ? 6 : 11)
-                        .frame(maxWidth: expandsEvenly ? .infinity : nil)
-                        .frame(height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(
-                                    isSelected
-                                        ? (scheme == .dark ? Color.white.opacity(0.15) : Color.white.opacity(0.92))
-                                        : (isHovered ? Color.primary.opacity(scheme == .dark ? 0.07 : 0.04) : Color.clear)
-                                )
-                        )
-                        .shadow(
-                            color: isSelected ? .black.opacity(scheme == .dark ? 0 : 0.06) : .clear,
-                            radius: 1,
-                            x: 0,
-                            y: 0.5
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    hoveredOffset = inside ? offset : (hoveredOffset == offset ? nil : hoveredOffset)
-                }
+                segment(at: offset, item: item)
             }
         }
         .padding(2)
@@ -1501,6 +1468,43 @@ private struct PopoverLinearSegmentBar<Option: Hashable>: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(Color.primary.opacity(scheme == .dark ? 0.13 : 0.085), lineWidth: 1)
         )
+    }
+
+    private func segment(at offset: Int, item: (label: String, value: Option)) -> some View {
+        let isSelected = (item.value == selection)
+        let isHovered = (hoveredOffset == offset)
+        let fill: Color = isSelected
+            ? .white.opacity(scheme == .dark ? 0.15 : 0.92)
+            : (isHovered ? .primary.opacity(scheme == .dark ? 0.07 : 0.04) : .clear)
+
+        return Button {
+            withAnimation(.easeOut(duration: 0.14)) {
+                selection = item.value
+            }
+        } label: {
+            Text(item.label)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.primary : (isHovered ? Color.primary.opacity(0.85) : Color.secondary))
+                .lineLimit(1)
+                .padding(.horizontal, expandsEvenly ? 6 : 11)
+                .frame(maxWidth: expandsEvenly ? .infinity : nil)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(fill)
+                )
+                .shadow(
+                    color: isSelected ? .black.opacity(scheme == .dark ? 0 : 0.06) : .clear,
+                    radius: 1,
+                    x: 0,
+                    y: 0.5
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hoveredOffset = inside ? offset : (hoveredOffset == offset ? nil : hoveredOffset)
+        }
     }
 }
 
